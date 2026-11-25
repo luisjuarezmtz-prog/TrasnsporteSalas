@@ -72,5 +72,16 @@ input.edit-mode, select.edit-mode {
     border-color: var(--bad);
 }
 
+/* Viaje cuyo ID_STATUS_ORDER quedó sin apuntar al catálogo: no es un
+   estatus, es un dato roto, y además se esconde al filtrar por estatus.
+   Va en contorno y no en relleno sólido para no confundirse con
+   CANCELADO, que sí es un estatus real. */
+.status-pill.sin-estatus {
+    background: transparent;
+    color: var(--bad);
+    border-color: var(--bad);
+    font-weight: 700;
+}
+
 /* Estilo para centrar el checkbox de físico */
 .check-fisico { transform: scale(1.3); cursor: pointer; display: block; margin: 0 auto; accent-color: var(--amber); }

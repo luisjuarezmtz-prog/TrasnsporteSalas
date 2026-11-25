@@ -137,7 +137,10 @@ router.put('/actualizar-viaje/:id', (req, res) => {
     delivery_time || null, cleanDate(payment_date), totopos, tostadas,
     (totopos + tostadas), estatusLimpio, id
   ], (err) => {
-    if (err) return res.status(500).json({ message: 'Error al actualizar registro' });
+    if (err) {
+      console.error(`Error al actualizar el viaje ${id}:`, err.code, err.sqlMessage || err.message);
+      return res.status(500).json({ message: 'Error al actualizar registro' });
+    }
 
     const finalizarYResponder = () => {
       const queryHist = `
@@ -145,7 +148,12 @@ router.put('/actualizar-viaje/:id', (req, res) => {
                 VALUES (?, (SELECT ID_EMPLOYEE FROM employees WHERE TRIM(FIRST_NAME) = ? LIMIT 1),
                     (SELECT ID_STATUS_ORDER FROM status_orders WHERE TRIM(STATUS_NAME) = ? LIMIT 1), ?, NOW())`;
 
-      db.query(queryHist, [id, empleado.trim(), estatusLimpio, usuario_logeado || 'Sistema'], () => {
+      // Si el historial falla no se tumba la actualizacion, que ya quedo
+      // guardada; pero el error si se registra en vez de desaparecer.
+      db.query(queryHist, [id, empleado.trim(), estatusLimpio, usuario_logeado || 'Sistema'], (errHist) => {
+        if (errHist) {
+          console.error(`Error al guardar el historial del viaje ${id}:`, errHist.code, errHist.sqlMessage || errHist.message);
+        }
         res.status(200).json({ message: 'Actualizado con éxito' });
       });
     };
@@ -164,7 +172,10 @@ router.put('/actualizar-viaje/:id', (req, res) => {
                     ORDEN_COMPRA = VALUES(ORDEN_COMPRA), FECHA_ENTREGA = VALUES(FECHA_ENTREGA),
                     HORA_ENTREGA = VALUES(HORA_ENTREGA), CEDIS = VALUES(CEDIS), EMPLEADO = VALUES(EMPLEADO), ESTATUS = VALUES(ESTATUS)`;
 
-      db.query(queryAgenda, [empleado.trim(), estatus.trim(), id], (errAg) => {
+      db.query(queryAgenda, [empleado.trim(), estatusLimpio, id], (errAg) => {
+        if (errAg) {
+          console.error(`Error al actualizar la agenda del viaje ${id}:`, errAg.code, errAg.sqlMessage || errAg.message);
+        }
         const queryDataCorreo = `
                     SELECT COALESCE(c.CEDI_NAME, 'No especificado') AS NOMBRE_CEDIS, e.mail, e.first_name as nombre,date_format(p.delivery_date,'%Y-%m-%d') as fecha_entrega, p.delivery_time as hora_entrega
                     FROM purchases_orders p

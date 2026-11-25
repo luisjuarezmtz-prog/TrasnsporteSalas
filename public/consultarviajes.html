@@ -219,7 +219,12 @@
                 datos.forEach(viaje => {
                     count++;
                     
-                    if (viaje.ESTATUS.toUpperCase() === 'CANCELADO') {
+                    // Sin el guardón, un viaje con ESTATUS nulo lanzaba aquí y
+                    // reventaba el forEach completo: la tabla se quedaba con las
+                    // filas que alcanzó a pintar y el resto NUNCA aparecía. El
+                    // catch de abajo solo lo mandaba a la consola, así que desde
+                    // la pantalla parecía que esos viajes no existían.
+                    if ((viaje.ESTATUS || '').toUpperCase() === 'CANCELADO') {
                         countCancel++;
                     } else {
                         sumganancias += viaje.MONTO_VIAJE;
@@ -242,7 +247,16 @@
                         const sel = (st.STATUS_NAME === viaje.ESTATUS) ? 'selected' : '';
                         opcionesEst += `<option value="${escapeHtml(st.STATUS_NAME)}" ${sel}>${escapeHtml(st.STATUS_NAME)}</option>`;
                     });
-                    const claseCancelado = (viaje.ESTATUS && viaje.ESTATUS.toUpperCase() === 'CANCELADO') ? 'cancelado' : '';
+                    // Un viaje sin estatus no es un estatus más: es un dato roto
+                    // (su ID_STATUS_ORDER no apunta a ningún renglón del catálogo)
+                    // y desaparece de la vista en cuanto se filtra por estatus,
+                    // porque en SQL NULL no es igual a nada. Antes se disfrazaba
+                    // como "PENDIENTE", que parece válido pero no existe en el
+                    // catálogo; ahora se marca para que salte a la vista.
+                    const sinEstatus = !viaje.ESTATUS;
+                    const claseCancelado = sinEstatus
+                        ? 'sin-estatus'
+                        : (viaje.ESTATUS.toUpperCase() === 'CANCELADO' ? 'cancelado' : '');
                     
                     // Condición para evaluar el checkbox de físico
                     const checkState = parseInt(viaje.FISICO) === 1 ? 'checked' : '';
@@ -271,7 +285,9 @@
                         </td>
                         <td>
                             <span class="view">
-                                <span class="status-pill ${claseCancelado}">${escapeHtml(viaje.ESTATUS || 'PENDIENTE')}</span>
+                                <span class="status-pill ${claseCancelado}"
+                                      ${sinEstatus ? 'title="Este viaje no tiene estatus asignado y no aparecerá al filtrar por estatus. Edítalo y asígnale uno."' : ''}
+                                >${escapeHtml(viaje.ESTATUS || '⚠ SIN ESTATUS')}</span>
                             </span>
                             <select class="edit edit-mode" data-key="estatus" style="display:none">${opcionesEst}</select>
                         </td>
