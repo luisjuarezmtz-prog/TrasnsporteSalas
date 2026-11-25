@@ -234,6 +234,11 @@
                     const id = viaje.ID_PURCHASE_ORDER;
                     const fila = document.createElement('tr');
                     fila.id = `fila-${id}`;
+                    // Los lee recalcularTotales() tras guardar un renglón, para
+                    // no tener que volver a pedir la tabla completa.
+                    fila.dataset.estatus = viaje.ESTATUS || '';
+                    fila.dataset.montoViaje = viaje.MONTO_VIAJE;
+                    fila.dataset.montoGastos = viaje.MONTO_GASTOS;
 
                     let opcionesEmp = `<option value="">Sin asignar</option>`;
                     listaEmpleados.forEach(e => {
@@ -299,7 +304,7 @@
                         <td>
                             <button class="btn-edit" id="btn-edit-${id}" onclick="habilitarEdicion(${id})">✏️</button>
                             <button class="btn-save" id="btn-save-${id}" onclick="guardarCambios(${id})">💾</button>
-                            <button class="btn-cancel" id="btn-cancel-${id}" onclick="cargarRegistros()">❌</button>
+                            <button class="btn-cancel" id="btn-cancel-${id}" onclick="cancelarEdicion(${id})">❌</button>
                         </td>
                     `;
                     tabla.appendChild(fila);
@@ -312,13 +317,49 @@
             } catch (e) { console.error("Error tabla:", e); }
         }
 
+        // Valores con los que entró a edición cada renglón, para poder
+        // cancelar sin recargar la tabla (recargar cerraba también los otros
+        // renglones abiertos y les tiraba lo capturado).
+        const originalesEnEdicion = new Map();
+
         function habilitarEdicion(id) {
             const fila = document.getElementById(`fila-${id}`);
-            fila.querySelectorAll('.view').forEach(el => el.style.display = 'none');
-            fila.querySelectorAll('.edit').forEach(el => el.style.display = 'inline-block');
-            document.getElementById(`btn-edit-${id}`).style.display = 'none';
-            document.getElementById(`btn-save-${id}`).style.display = 'inline-block';
-            document.getElementById(`btn-cancel-${id}`).style.display = 'inline-block';
+
+            const original = {};
+            fila.querySelectorAll('.edit').forEach(el => { original[el.getAttribute('data-key')] = el.value; });
+            const chk = document.getElementById(`chk-fisico-${id}`);
+            if (chk) original.__fisico = chk.checked;
+            originalesEnEdicion.set(String(id), original);
+
+            mostrarModoEdicion(fila, id, true);
+        }
+
+        // Alterna un renglón entre vista y edición. Solo toca ese renglón:
+        // es lo que permite tener dos abiertos a la vez sin que se pisen.
+        function mostrarModoEdicion(fila, id, editando) {
+            fila.querySelectorAll('.view').forEach(el => el.style.display = editando ? 'none' : '');
+            fila.querySelectorAll('.edit').forEach(el => el.style.display = editando ? 'inline-block' : 'none');
+            document.getElementById(`btn-edit-${id}`).style.display = editando ? 'none' : 'inline-block';
+            document.getElementById(`btn-save-${id}`).style.display = editando ? 'inline-block' : 'none';
+            document.getElementById(`btn-cancel-${id}`).style.display = editando ? 'inline-block' : 'none';
+        }
+
+        function cancelarEdicion(id) {
+            const fila = document.getElementById(`fila-${id}`);
+            if (!fila) return;
+
+            const original = originalesEnEdicion.get(String(id));
+            if (original) {
+                fila.querySelectorAll('.edit').forEach(el => {
+                    const clave = el.getAttribute('data-key');
+                    if (clave in original) el.value = original[clave];
+                });
+                const chk = document.getElementById(`chk-fisico-${id}`);
+                if (chk && '__fisico' in original) chk.checked = original.__fisico;
+                originalesEnEdicion.delete(String(id));
+            }
+
+            mostrarModoEdicion(fila, id, false);
         }
 
         async function guardarCambios(id) {
@@ -340,11 +381,76 @@
                 const result = await res.json();
                 
                 if (res.ok) {
-                    cargarRegistros();
+                    // Antes aquí se recargaba la tabla entera, lo que cerraba
+                    // cualquier OTRO renglón abierto y le tiraba lo capturado.
+                    // Se refresca solo este renglón y se recalculan los totales.
+                    refrescarVistaDeFila(id, data);
+                    originalesEnEdicion.delete(String(id));
+                    mostrarModoEdicion(fila, id, false);
+                    recalcularTotales();
                 } else {
                     showAlert("Error: " + result.message, "error");
                 }
             } catch (e) { showAlert("Error de conexión", "error"); }
+        }
+
+        // Copia a los <span class="view"> lo que quedó en los inputs, para no
+        // volver a pedir la tabla al servidor. Los campos derivados se calculan
+        // igual que en el backend: TOTAL_TARIMAS es totopos + tostadas.
+        function refrescarVistaDeFila(id, data) {
+            const fila = document.getElementById(`fila-${id}`);
+            if (!fila) return;
+
+            fila.querySelectorAll('.edit').forEach(input => {
+                const clave = input.getAttribute('data-key');
+                const celda = input.closest('td');
+                const vista = celda && celda.querySelector('.view');
+                if (!vista) return;
+
+                if (input.type === 'date')      vista.textContent = formatoVistaFecha(input.value);
+                else if (clave === 'estatus')   vista.innerHTML = pintarPildoraEstatus(input.value);
+                else if (clave === 'empleado')  vista.textContent = input.value || 'Sin registro';
+                else if (clave === 'invoice_inter') vista.textContent = input.value || '---';
+                else if (clave === 'delivery_time') vista.textContent = input.value || '--:--';
+                else                            vista.textContent = input.value;
+            });
+
+            const totopos  = parseInt(data.num_totopos)  || 0;
+            const tostadas = parseInt(data.num_tostadas) || 0;
+            const badgeTarimas = fila.querySelector('.badge');
+            if (badgeTarimas) badgeTarimas.textContent = totopos + tostadas;
+
+            // El dataset es lo que leen los totales de arriba.
+            fila.dataset.estatus = data.estatus || '';
+        }
+
+        function pintarPildoraEstatus(estatus) {
+            const sinEstatus = !estatus;
+            const clase = sinEstatus ? 'sin-estatus'
+                : (estatus.toUpperCase() === 'CANCELADO' ? 'cancelado' : '');
+            return `<span class="status-pill ${clase}">${escapeHtml(estatus || '⚠ SIN ESTATUS')}</span>`;
+        }
+
+        // Recalcula los totales del encabezado desde lo que hay en la tabla,
+        // sin volver a consultar al servidor.
+        function recalcularTotales() {
+            const filas = [...document.querySelectorAll('#tablaCuerpo tr')];
+            let count = 0, countCancel = 0, sumganancias = 0, sumgastos = 0;
+
+            filas.forEach(fila => {
+                count++;
+                if ((fila.dataset.estatus || '').toUpperCase() === 'CANCELADO') {
+                    countCancel++;
+                } else {
+                    sumganancias += parseFloat(fila.dataset.montoViaje)  || 0;
+                    sumgastos    += parseFloat(fila.dataset.montoGastos) || 0;
+                }
+            });
+
+            document.getElementById('totalcount').textContent = count;
+            document.getElementById('totalcountCancel').textContent = countCancel;
+            document.getElementById('sumganancia').textContent = formatearMoneda(sumganancias);
+            document.getElementById('sumgasto').textContent = formatearMoneda(sumgastos);
         }
 
         function limpiarFiltros() {
