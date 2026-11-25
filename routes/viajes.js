@@ -95,21 +95,47 @@ router.put('/actualizar-viaje/:id', (req, res) => {
 
   const cleanDate = (d) => (d && d !== '' && d !== 'null') ? new Date(d).toISOString().split('T')[0] : null;
 
+  // ANTES esta subconsulta iba sola: si el estatus recibido no coincidía
+  // EXACTO con un STATUS_NAME del catálogo, devolvía NULL y el UPDATE
+  // dejaba el viaje SIN estatus, en silencio y respondiendo "actualizado
+  // con éxito". Un viaje así desaparece de Consultar Viajes en cuanto se
+  // filtra por cualquier estatus, porque en SQL NULL no es igual a nada
+  // (le pasó a la orden de compra 247742).
+  //
+  // Con el COALESCE, un estatus que no exista en el catálogo ya no borra
+  // el que el viaje tenía: se queda con el anterior. El renglón de abajo
+  // avisa en el log cuando eso ocurre, para que no pase desapercibido.
   const queryUpdate = `
         UPDATE purchases_orders
         SET PURCHASE_ORDER = ?, INVOICE_INTER = ?, ORDER_DATE = ?,
             DELIVERY_DATE = ?, DELIVERY_TIME = ?, PAYMENT_DATE = ?,
             NUM_TOTOPOS = ?, NUM_TOSTADAS = ?, TOTAL_TARIMAS = ?,
-            ID_STATUS_ORDER = (SELECT ID_STATUS_ORDER FROM status_orders WHERE TRIM(STATUS_NAME) = ? LIMIT 1)
+            ID_STATUS_ORDER = COALESCE(
+                (SELECT ID_STATUS_ORDER FROM status_orders WHERE TRIM(STATUS_NAME) = ? LIMIT 1),
+                ID_STATUS_ORDER)
         WHERE ID_PURCHASE_ORDER = ?`;
 
   const totopos = parseInt(num_totopos) || 0;
   const tostadas = parseInt(num_tostadas) || 0;
+  const estatusLimpio = (estatus || '').trim();
+
+  // El catálogo tiene 5 renglones, así que esta consulta es barata y es
+  // lo único que da visibilidad: sin ella, un estatus mal escrito se
+  // ignora sin dejar rastro en ningún lado.
+  db.query('SELECT ID_STATUS_ORDER FROM status_orders WHERE TRIM(STATUS_NAME) = ? LIMIT 1',
+    [estatusLimpio], (errEstatus, filasEstatus) => {
+      if (!errEstatus && filasEstatus.length === 0) {
+        console.warn(
+          `Viaje ${id}: el estatus "${estatusLimpio}" no existe en el catálogo; ` +
+          'se conserva el estatus anterior.'
+        );
+      }
+    });
 
   db.query(queryUpdate, [
     purchase_order, invoice_inter, cleanDate(order_date), cleanDate(delivery_date),
     delivery_time || null, cleanDate(payment_date), totopos, tostadas,
-    (totopos + tostadas), estatus.trim(), id
+    (totopos + tostadas), estatusLimpio, id
   ], (err) => {
     if (err) return res.status(500).json({ message: 'Error al actualizar registro' });
 
@@ -119,7 +145,7 @@ router.put('/actualizar-viaje/:id', (req, res) => {
                 VALUES (?, (SELECT ID_EMPLOYEE FROM employees WHERE TRIM(FIRST_NAME) = ? LIMIT 1),
                     (SELECT ID_STATUS_ORDER FROM status_orders WHERE TRIM(STATUS_NAME) = ? LIMIT 1), ?, NOW())`;
 
-      db.query(queryHist, [id, empleado.trim(), estatus.trim(), usuario_logeado || 'Sistema'], () => {
+      db.query(queryHist, [id, empleado.trim(), estatusLimpio, usuario_logeado || 'Sistema'], () => {
         res.status(200).json({ message: 'Actualizado con éxito' });
       });
     };
