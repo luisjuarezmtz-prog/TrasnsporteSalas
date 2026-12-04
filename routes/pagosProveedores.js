@@ -22,27 +22,63 @@ const { UPLOADS_DIR } = require('./checks');
 
 // ── Archivos ───────────────────────────────────────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'pagosproveedores');
-if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
+const TOPE_MB = 10;
+
+// La carpeta se asegura en CADA subida y no solo al arrancar: si alguien
+// la borra, o si un despliegue deja el volumen de uploads vacío, multer
+// falla con ENOENT y el usuario solo ve "Error de conexión".
+function asegurarCarpeta() {
+  if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
+}
+asegurarCarpeta();
+
+const TIPOS_OK = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+const EXTENSIONES_OK = ['.pdf', '.jpg', '.jpeg', '.png'];
+
+// Algunos equipos mandan el archivo como application/octet-stream aunque
+// sí sea un PDF. En ese caso se mira la extensión, para no rechazarle al
+// usuario un documento que sí es válido.
+function esAceptado(file) {
+  if (TIPOS_OK.includes(file.mimetype)) return true;
+  if (file.mimetype !== 'application/octet-stream') return false;
+  return EXTENSIONES_OK.includes(path.extname(file.originalname).toLowerCase());
+}
 
 function almacen(prefijo) {
   return multer({
     storage: multer.diskStorage({
-      destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+      destination: (_req, _file, cb) => {
+        try { asegurarCarpeta(); cb(null, DOCS_DIR); }
+        catch (err) { cb(err); }
+      },
       filename: (req, file, cb) => {
         const ext = path.extname(file.originalname);
         cb(null, `${prefijo}-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
       },
     }),
-    limits: { fileSize: 10 * 1024 * 1024 },
-    fileFilter: (_req, file, cb) =>
-      ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'].includes(file.mimetype)
-        ? cb(null, true)
-        : cb(new Error('Solo se acepta PDF, JPG o PNG')),
+    limits: { fileSize: TOPE_MB * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => cb(esAceptado(file) ? null : new Error('Solo se acepta PDF, JPG o PNG.'), esAceptado(file)),
   });
 }
 
-const subirOrdenCompra = almacen('oc');
-const subirComprobante = almacen('pago');
+// Sin esto, cualquier falla de multer (archivo muy grande, formato no
+// permitido, disco) sale como la página de error HTML de Express; el
+// front intenta leerla como JSON, truena y acaba diciendo "Error de
+// conexión", que no le dice nada a quien está subiendo el archivo.
+function conAvisoDeError(middleware) {
+  return (req, res, next) => middleware(req, res, (err) => {
+    if (!err) return next();
+
+    console.error('Error al recibir el archivo:', err.message);
+    const mensaje = err.code === 'LIMIT_FILE_SIZE'
+      ? `El archivo pesa más de ${TOPE_MB} MB.`
+      : (err.message || 'No se pudo recibir el archivo.');
+    res.status(400).json({ success: false, message: mensaje });
+  });
+}
+
+const subirOrdenCompra = conAvisoDeError(almacen('oc').single('documento'));
+const subirComprobante = conAvisoDeError(almacen('pago').single('comprobante'));
 
 // Un pago ya hecho no puede regresar a solicitado, y no hay forma de
 // llegar a PAGADA sin pasar por AUTORIZADA.
@@ -273,7 +309,7 @@ router.put('/pagos-proveedores/:id', async (req, res) => {
 });
 
 // ── ANEXO: ORDEN DE COMPRA ─────────────────────────────────────────────
-router.post('/pagos-proveedores/:id/orden-compra', subirOrdenCompra.single('documento'), async (req, res) => {
+router.post('/pagos-proveedores/:id/orden-compra', subirOrdenCompra, async (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, message: 'No se recibió el archivo.' });
 
   try {
@@ -403,7 +439,7 @@ router.put('/pagos-proveedores/:id/estatus', async (req, res) => {
 // ── REGISTRAR EL PAGO ──────────────────────────────────────────────────
 // Va con multipart porque el comprobante viaja en la misma operación:
 // marcar como pagado y adjuntar el comprobante son el mismo acto.
-router.post('/pagos-proveedores/:id/pago', subirComprobante.single('comprobante'), async (req, res) => {
+router.post('/pagos-proveedores/:id/pago', subirComprobante, async (req, res) => {
   const limpiar = () => { if (req.file) borrarArchivo(`uploads/pagosproveedores/${req.file.filename}`); };
 
   const fecha = String(req.body.fecha || '').trim();
