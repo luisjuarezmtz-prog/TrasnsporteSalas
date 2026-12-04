@@ -211,9 +211,9 @@
     // El orden en que se pintan los rubros. 'deposito' marca los que
     // exigen comprobante; 'comprobable' los que el chofer debe comprobar.
     const RUBROS = [
-        { clave: 'TARJETA_INTERNA',  etiqueta: '💳 Tarjeta de gastos interna', deposito: true,  comprobable: false, ligaEmpleado: true },
-        { clave: 'TARJETA_PERSONAL', etiqueta: '🏦 Tarjeta personal del chofer', deposito: true,  comprobable: true,  ligaEmpleado: false },
-        { clave: 'EFECTIVO',         etiqueta: '💵 Efectivo',                   deposito: false, comprobable: true,  ligaEmpleado: false },
+        { clave: 'TARJETA_INTERNA',  etiqueta: '💳 Tarjeta de gastos interna', deposito: true,  comprobable: false, ligaChofer: true },
+        { clave: 'TARJETA_PERSONAL', etiqueta: '🏦 Tarjeta personal del chofer', deposito: true,  comprobable: true,  ligaChofer: false },
+        { clave: 'EFECTIVO',         etiqueta: '💵 Efectivo',                   deposito: false, comprobable: true,  ligaChofer: false },
     ];
 
     let modalViajes, modalComprobacion;
@@ -409,9 +409,6 @@
 
         RUBROS.forEach(def => {
             const r = (c.rubros || []).find(x => x.RUBRO === def.clave) || {};
-            const opcionesEmp = empleados.map(e =>
-                `<option value="${e.ID_EMPLOYEE}" ${String(e.ID_EMPLOYEE) === String(r.ID_EMPLOYEE || '') ? 'selected' : ''}>${escapeHtml(e.NOMBRE)}</option>`
-            ).join('');
 
             const div = document.createElement('div');
             div.className = 'rubro-card';
@@ -427,17 +424,10 @@
                         <label>Monto</label>
                         <input type="number" id="m-${def.clave}" min="0" step="0.01" value="${r.MONTO ?? ''}" ${abierta ? '' : 'disabled'}>
                     </div>
-                    ${def.ligaEmpleado ? `
-                    <div class="field">
-                        <label>Ligada a *</label>
-                        <select id="e-${def.clave}" ${abierta ? '' : 'disabled'}>
-                            <option value="">-- Seleccione --</option>${opcionesEmp}
-                        </select>
-                    </div>` : `
                     <div class="field">
                         <label>Referencia</label>
                         <input type="text" id="ref-${def.clave}" value="${escapeHtml(r.REFERENCIA || '')}" ${abierta ? '' : 'disabled'}>
-                    </div>`}
+                    </div>
                     ${def.deposito ? `
                     <div class="field">
                         <label>Fecha de depósito</label>
@@ -450,7 +440,9 @@
                     <button type="button" class="ghost" onclick="guardarRubro('${def.clave}')" ${abierta ? '' : 'disabled'}>💾</button>
                 </div>
                 ${r.FILE_PATH ? `<p class="hint" style="margin:10px 0 0;">Comprobante: <a href="${escapeHtml(r.FILE_PATH)}" target="_blank" rel="noopener">${escapeHtml(r.FILE_NAME || 'ver archivo')}</a></p>` : ''}
-                ${def.ligaEmpleado && r.EMPLEADO ? `<p class="hint" style="margin:6px 0 0;">Ligada a: <b>${escapeHtml(r.EMPLEADO)}</b></p>` : ''}`;
+                ${def.ligaChofer ? (c.EMPLEADO
+                    ? `<p class="hint" style="margin:6px 0 0;">Ligada a <b>${escapeHtml(c.EMPLEADO)}</b>, el chofer de Datos del viaje.</p>`
+                    : '<p class="hint" style="margin:6px 0 0;color:var(--amber);">Elige el chofer en Datos del viaje: a él se liga esta tarjeta.</p>') : ''}`;
             cont.appendChild(div);
         });
     }
@@ -539,8 +531,7 @@
         const formData = new FormData();
         formData.append('rubro', clave);
         formData.append('monto', document.getElementById(`m-${clave}`).value || 0);
-        if (def.ligaEmpleado) formData.append('idEmpleado', document.getElementById(`e-${clave}`).value || '');
-        else formData.append('referencia', document.getElementById(`ref-${clave}`).value || '');
+        formData.append('referencia', document.getElementById(`ref-${clave}`).value || '');
         if (def.deposito) {
             formData.append('fechaDeposito', document.getElementById(`f-${clave}`).value || '');
             const archivo = document.getElementById(`a-${clave}`).files[0];

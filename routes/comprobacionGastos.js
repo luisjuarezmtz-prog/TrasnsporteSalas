@@ -306,7 +306,7 @@ router.post('/comprobacion-gastos/:id/rubro', uploadComprobante.single('comproba
 
   try {
     const [[c]] = await dbPromesa.query(
-      'SELECT MONTO_GASTOS, ESTATUS FROM comprobacion_gastos WHERE ID_COMPROBACION = ?',
+      'SELECT MONTO_GASTOS, ESTATUS, ID_EMPLOYEE FROM comprobacion_gastos WHERE ID_COMPROBACION = ?',
       [req.params.id]
     );
     if (!c) return res.status(404).json({ success: false, message: 'Comprobación no encontrada.' });
@@ -338,10 +338,12 @@ router.post('/comprobacion-gastos/:id/rubro', uploadComprobante.single('comproba
         message: 'Sube el comprobante del depósito para este rubro.',
       });
     }
-    if (rubro === 'TARJETA_INTERNA' && monto > 0 && !req.body.idEmpleado) {
+    // La tarjeta interna va ligada al chofer del encabezado: no se
+    // vuelve a elegir aquí, pero sin él no hay a quién ligarla.
+    if (rubro === 'TARJETA_INTERNA' && monto > 0 && !c.ID_EMPLOYEE) {
       return res.status(400).json({
         success: false,
-        message: 'La tarjeta interna debe ligarse a un empleado.',
+        message: 'Primero elige el chofer en Datos del viaje: la tarjeta interna se liga a él.',
       });
     }
 
@@ -359,7 +361,7 @@ router.post('/comprobacion-gastos/:id/rubro', uploadComprobante.single('comproba
          FILE_NAME = COALESCE(VALUES(FILE_NAME), FILE_NAME)`,
       [
         req.params.id, rubro, monto,
-        req.body.idEmpleado || null,
+        c.ID_EMPLOYEE || null,
         req.body.fechaDeposito || null,
         (req.body.referencia || '').trim() || null,
         rutaArchivo,
