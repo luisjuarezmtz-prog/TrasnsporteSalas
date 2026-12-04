@@ -106,6 +106,32 @@
     </div>
 </div>
 
+<!-- MODAL: SOLICITAR REAPERTURA -->
+<div class="modal fade" id="modalReapertura" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">🔓 Solicitar reapertura</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="hint" style="margin:0 0 14px;">
+                    Esta comprobación ya está cerrada. La reapertura la tiene que autorizar alguien más
+                    en <b>Solicitudes de Reapertura</b>; mientras tanto sigue cerrada.
+                </p>
+                <div class="field">
+                    <label>Motivo de la reapertura *</label>
+                    <textarea id="motivoReapertura" rows="3" placeholder="Por qué hay que volver a abrirla"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ghost" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="primary" onclick="enviarSolicitudReapertura()">Enviar solicitud</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- MODAL: COMPROBACIÓN -->
 <div class="modal fade" id="modalComprobacion" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
@@ -151,6 +177,9 @@
                     <div class="stat-card"><div class="stat-label">A comprobar</div><div id="tAComprobar" class="stat-value">—</div></div>
                     <div class="stat-card"><div class="stat-label">Pendiente</div><div id="tPendiente" class="stat-value bad">—</div></div>
                 </div>
+
+                <h6 class="seccion">Solicitudes de reapertura</h6>
+                <div id="historialReaperturas" style="margin-bottom:8px;"></div>
 
                 <h6 class="seccion">Comprobaciones del chofer</h6>
                 <p class="hint" id="avisoComprobacion" style="margin:0 0 12px;"></p>
@@ -216,7 +245,7 @@
         { clave: 'EFECTIVO',         etiqueta: '💵 Efectivo',                   deposito: false, comprobable: true,  ligaChofer: false },
     ];
 
-    let modalViajes, modalComprobacion;
+    let modalViajes, modalComprobacion, modalReapertura;
     let empleados = [];
     let comprobacionActual = null;
 
@@ -392,6 +421,7 @@
 
             pintarRubros(c, abierta);
             pintarDetalle(c, abierta);
+            pintarReaperturas(c);
             pintarTotales(c.totales);
             pintarAccionesEstatus(c, abierta);
 
@@ -492,15 +522,94 @@
         });
     }
 
+    // Deja ver por qué se reabrió algo, que es justo lo que se quiere
+    // poder auditar después.
+    function pintarReaperturas(c) {
+        const cont = document.getElementById('historialReaperturas');
+        const lista = c.reaperturas || [];
+
+        if (lista.length === 0) {
+            cont.innerHTML = '<p class="hint" style="margin:0;">Sin solicitudes de reapertura.</p>';
+            return;
+        }
+
+        const BADGE = {
+            PENDIENTE:  ['badge-warn', 'Pendiente'],
+            AUTORIZADA: ['badge-ok', 'Autorizada'],
+            RECHAZADA:  ['badge-bad', 'Rechazada'],
+        };
+
+        cont.innerHTML = `
+            <table>
+                <thead><tr><th>Solicitada</th><th>Por</th><th>Motivo</th><th>Estatus</th><th>Resolvió</th></tr></thead>
+                <tbody>
+                    ${lista.map(r => {
+                        const [clase, texto] = BADGE[r.ESTATUS] || ['badge-muted', r.ESTATUS];
+                        return `<tr>
+                            <td>${new Date(r.FECHA_SOLICITUD).toLocaleString('es-MX')}</td>
+                            <td>${escapeHtml(r.SOLICITADA_POR || '—')}</td>
+                            <td>${escapeHtml(r.MOTIVO)}</td>
+                            <td><span class="badge ${clase}">${texto}</span></td>
+                            <td>${escapeHtml(r.RESUELTA_POR || '—')}${r.COMENTARIO
+                                ? `<span class="hint" style="display:block;">${escapeHtml(r.COMENTARIO)}</span>` : ''}</td>
+                        </tr>`;
+                    }).join('')}
+                </tbody>
+            </table>`;
+    }
+
     function pintarAccionesEstatus(c, abierta) {
         const cont = document.getElementById('accionesEstatus');
         cont.innerHTML = '';
+
+        if (abierta) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'primary';
+            btn.textContent = '🔒 Cerrar comprobación';
+            btn.onclick = () => cambiarEstatus('CERRADA');
+            cont.appendChild(btn);
+            return;
+        }
+
+        // Cerrada: no se reabre de golpe, se solicita. Y si ya hay una
+        // pendiente, el botón se apaga para no mandar duplicados.
+        const pendiente = (c.reaperturas || []).some(r => r.ESTATUS === 'PENDIENTE');
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = abierta ? 'primary' : 'ghost';
-        btn.textContent = abierta ? '🔒 Cerrar comprobación' : '🔓 Reabrir';
-        btn.onclick = () => cambiarEstatus(abierta ? 'CERRADA' : 'ABIERTA');
+        btn.className = 'ghost';
+        btn.textContent = pendiente ? '🕒 Reapertura en espera de autorización' : '🔓 Solicitar reapertura';
+        btn.disabled = pendiente;
+        btn.onclick = () => abrirModalReapertura();
         cont.appendChild(btn);
+    }
+
+    function abrirModalReapertura() {
+        document.getElementById('motivoReapertura').value = '';
+        modalReapertura.show();
+    }
+
+    async function enviarSolicitudReapertura() {
+        const id = document.getElementById('idComprobacion').value;
+        const motivo = document.getElementById('motivoReapertura').value.trim();
+        if (!motivo) return showAlert('Captura el motivo de la reapertura.', 'info');
+
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/${id}/reapertura`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ motivo, usuario: localStorage.getItem('username') || 'Sistema' }),
+            });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) {
+                modalReapertura.hide();
+                abrirComprobacion(id);
+            }
+        } catch (error) {
+            console.error('Error al solicitar la reapertura:', error);
+            showAlert('Error de conexión.', 'error');
+        }
     }
 
     // ───────────────────────── ACCIONES ─────────────────────────
@@ -620,6 +729,7 @@
     document.addEventListener('DOMContentLoaded', async () => {
         modalViajes = new bootstrap.Modal(document.getElementById('modalViajes'));
         modalComprobacion = new bootstrap.Modal(document.getElementById('modalComprobacion'));
+        modalReapertura = new bootstrap.Modal(document.getElementById('modalReapertura'));
 
         try {
             const res = await fetch('/api/comprobacion-gastos/empleados');

@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
+const { enviarAvisoReapertura } = require('../utils/correoReaperturas');
 
 // ── Comprobantes (depósitos y comprobaciones) ──────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'comprobacion-gastos');
@@ -244,6 +245,173 @@ router.post('/comprobacion-gastos', async (req, res) => {
   }
 });
 
+// --- SOLICITUDES DE REAPERTURA ---
+// Listado para el módulo que autoriza. Por default solo las
+// pendientes, que es lo accionable.
+router.get('/comprobacion-gastos/reaperturas', async (req, res) => {
+  const condiciones = [];
+  const params = [];
+  const estatus = String(req.query.estatus || 'PENDIENTE').toUpperCase();
+  if (estatus !== 'TODAS') {
+    condiciones.push('s.ESTATUS = ?');
+    params.push(estatus);
+  }
+  if (req.query.orden) {
+    condiciones.push('p.PURCHASE_ORDER LIKE ?');
+    params.push(`%${req.query.orden}%`);
+  }
+  const whereSql = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
+
+  try {
+    const [filas] = await dbPromesa.query(
+      `SELECT s.*, c.ID_COMPROBACION, c.MONTO_GASTOS, c.ESTATUS AS ESTATUS_COMPROBACION,
+              p.PURCHASE_ORDER AS ORDEN,
+              DATE_FORMAT(p.DELIVERY_DATE, '%Y-%m-%d') AS FECHA_ENTREGA,
+              TRIM(CONCAT(e.FIRST_NAME, ' ', COALESCE(e.PARENTAL_LAST, ''))) AS EMPLEADO
+         FROM comprobacion_reaperturas s
+         INNER JOIN comprobacion_gastos c ON c.ID_COMPROBACION = s.ID_COMPROBACION
+         INNER JOIN purchases_orders p ON p.ID_PURCHASE_ORDER = c.ID_PURCHASE_ORDER
+         LEFT JOIN employees e ON e.ID_EMPLOYEE = c.ID_EMPLOYEE
+         ${whereSql}
+        ORDER BY s.FECHA_SOLICITUD DESC`,
+      params
+    );
+    res.json({ success: true, data: filas });
+  } catch (err) {
+    console.error('Error al consultar solicitudes de reapertura:', err);
+    res.status(500).json({ success: false, message: 'Error al consultar las solicitudes.' });
+  }
+});
+
+// --- RESOLVER UNA SOLICITUD ---
+router.put('/comprobacion-gastos/reaperturas/:idSolicitud', async (req, res) => {
+  const decision = String(req.body.decision || '').toUpperCase();
+  if (!['AUTORIZADA', 'RECHAZADA'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Decisión no válida.' });
+  }
+
+  const conexion = await dbPromesa.getConnection();
+  try {
+    await conexion.beginTransaction();
+
+    const [[sol]] = await conexion.query(
+      'SELECT ID_SOLICITUD, ID_COMPROBACION, ESTATUS FROM comprobacion_reaperturas WHERE ID_SOLICITUD = ? FOR UPDATE',
+      [req.params.idSolicitud]
+    );
+    if (!sol) {
+      await conexion.rollback();
+      return res.status(404).json({ success: false, message: 'Solicitud no encontrada.' });
+    }
+    if (sol.ESTATUS !== 'PENDIENTE') {
+      await conexion.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Esta solicitud ya está ${sol.ESTATUS.toLowerCase()}.`,
+      });
+    }
+
+    await conexion.query(
+      `UPDATE comprobacion_reaperturas
+          SET ESTATUS = ?, RESUELTA_POR = ?, FECHA_RESOLUCION = NOW(), COMENTARIO = ?
+        WHERE ID_SOLICITUD = ?`,
+      [
+        decision,
+        (req.body.usuario || 'Sistema').slice(0, 30),
+        (req.body.comentario || '').trim().slice(0, 255) || null,
+        req.params.idSolicitud,
+      ]
+    );
+
+    // Solo autorizar reabre; rechazar la deja cerrada.
+    if (decision === 'AUTORIZADA') {
+      await conexion.query(
+        "UPDATE comprobacion_gastos SET ESTATUS = 'ABIERTA' WHERE ID_COMPROBACION = ?",
+        [sol.ID_COMPROBACION]
+      );
+    }
+
+    await conexion.commit();
+    res.json({
+      success: true,
+      message: decision === 'AUTORIZADA'
+        ? 'Reapertura autorizada: la comprobación quedó abierta.'
+        : 'Solicitud rechazada: la comprobación sigue cerrada.',
+    });
+  } catch (err) {
+    await conexion.rollback();
+    console.error('Error al resolver la solicitud:', err);
+    res.status(500).json({ success: false, message: 'Error al resolver la solicitud.' });
+  } finally {
+    conexion.release();
+  }
+});
+
+// --- SOLICITAR LA REAPERTURA DE UNA COMPROBACIÓN ---
+router.post('/comprobacion-gastos/:id/reapertura', async (req, res) => {
+  const motivo = String(req.body.motivo || '').trim();
+  if (!motivo) {
+    return res.status(400).json({ success: false, message: 'Captura el motivo de la reapertura.' });
+  }
+
+  try {
+    const [[c]] = await dbPromesa.query(
+      `SELECT c.ID_COMPROBACION, c.ESTATUS, c.MONTO_GASTOS, p.PURCHASE_ORDER AS ORDEN,
+              p.DELIVERY_DATE AS FECHA_ENTREGA,
+              TRIM(CONCAT(e.FIRST_NAME, ' ', COALESCE(e.PARENTAL_LAST, ''))) AS EMPLEADO
+         FROM comprobacion_gastos c
+         INNER JOIN purchases_orders p ON p.ID_PURCHASE_ORDER = c.ID_PURCHASE_ORDER
+         LEFT JOIN employees e ON e.ID_EMPLOYEE = c.ID_EMPLOYEE
+        WHERE c.ID_COMPROBACION = ?`,
+      [req.params.id]
+    );
+    if (!c) return res.status(404).json({ success: false, message: 'Comprobación no encontrada.' });
+    if (c.ESTATUS !== 'CERRADA') {
+      return res.status(400).json({ success: false, message: 'Esta comprobación ya está abierta.' });
+    }
+
+    // Una pendiente a la vez: dos solicitudes abiertas de lo mismo solo
+    // confunden a quien autoriza.
+    const [[pendiente]] = await dbPromesa.query(
+      "SELECT ID_SOLICITUD FROM comprobacion_reaperturas WHERE ID_COMPROBACION = ? AND ESTATUS = 'PENDIENTE'",
+      [req.params.id]
+    );
+    if (pendiente) {
+      return res.status(400).json({
+        success: false,
+        message: 'Ya hay una solicitud de reapertura pendiente para esta comprobación.',
+      });
+    }
+
+    const solicitadaPor = (req.body.usuario || 'Sistema').slice(0, 30);
+    const [resultado] = await dbPromesa.query(
+      `INSERT INTO comprobacion_reaperturas (ID_COMPROBACION, MOTIVO, SOLICITADA_POR)
+       VALUES (?, ?, ?)`,
+      [req.params.id, motivo, solicitadaPor]
+    );
+
+    // El correo va después de responder y su error solo se registra:
+    // la solicitud ya quedó guardada y se ve en el módulo que
+    // autoriza, así que un SMTP caído no debe tumbarla.
+    res.json({
+      success: true,
+      message: 'Solicitud de reapertura enviada. La comprobación sigue cerrada hasta que se autorice.',
+      id_solicitud: resultado.insertId,
+    });
+
+    enviarAvisoReapertura({
+      orden: c.ORDEN,
+      fechaEntrega: c.FECHA_ENTREGA,
+      empleado: c.EMPLEADO,
+      montoGastos: c.MONTO_GASTOS,
+      solicitadaPor,
+      motivo,
+    });
+  } catch (err) {
+    console.error('Error al solicitar la reapertura:', err);
+    res.status(500).json({ success: false, message: 'Error al solicitar la reapertura.' });
+  }
+});
+
 // --- DETALLE COMPLETO ---
 router.get('/comprobacion-gastos/:id', async (req, res) => {
   try {
@@ -275,12 +443,21 @@ router.get('/comprobacion-gastos/:id', async (req, res) => {
       [req.params.id]
     );
 
+    const [reaperturas] = await dbPromesa.query(
+      `SELECT ID_SOLICITUD, MOTIVO, ESTATUS, SOLICITADA_POR, FECHA_SOLICITUD,
+              RESUELTA_POR, FECHA_RESOLUCION, COMENTARIO
+         FROM comprobacion_reaperturas WHERE ID_COMPROBACION = ?
+        ORDER BY FECHA_SOLICITUD DESC`,
+      [req.params.id]
+    );
+
     res.json({
       success: true,
       data: {
         ...c,
         rubros,
         detalle,
+        reaperturas,
         totales: calcularTotales(c.MONTO_GASTOS, rubros, detalle),
       },
     });
@@ -491,6 +668,15 @@ router.put('/comprobacion-gastos/:id/estatus', async (req, res) => {
   const nuevo = String(req.body.estatus || '').toUpperCase();
   if (!['ABIERTA', 'CERRADA'].includes(nuevo)) {
     return res.status(400).json({ success: false, message: 'Estatus no válido.' });
+  }
+
+  // Reabrir ya no es directo: pasa por una solicitud que alguien más
+  // autoriza, y es esa autorización la que cambia el estatus.
+  if (nuevo === 'ABIERTA') {
+    return res.status(400).json({
+      success: false,
+      message: 'Para reabrir hay que solicitarlo y que lo autoricen en Solicitudes de Reapertura.',
+    });
   }
 
   try {
