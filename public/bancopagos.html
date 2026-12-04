@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pagos por Aplicar - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="js/ui-alert.js"></script>
+    <style>
+        .resumen { font-family: var(--mono); font-size: 11.5px; line-height: 1.9; }
+        .pestanas { display: flex; gap: 8px; margin-bottom: 18px; }
+    </style>
+</head>
+<body>
+
+<div class="brand">
+    <h1>💳 Pagos por Aplicar</h1>
+    <a href="dashboard.html" class="link-plain tag">← Volver a menu principal</a>
+</div>
+<p class="hint" style="margin-top:-14px;margin-bottom:20px;">
+    Lo autorizado que todavía no sale (o entra) del banco. Al aplicarlo, la orden queda pagada en su
+    módulo y el movimiento se registra en la cuenta, en una sola operación.
+</p>
+
+<div class="grid grid-2" style="margin-bottom:18px;">
+    <div class="stat-card">
+        <div class="stat-label">⬇ Por pagar</div>
+        <div id="kpiPagar" class="stat-value bad">—</div>
+        <div class="hint" id="kpiPagarNum"></div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">⬆ Por cobrar</div>
+        <div id="kpiCobrar" class="stat-value ok">—</div>
+        <div class="hint" id="kpiCobrarNum"></div>
+    </div>
+</div>
+
+<div class="pestanas">
+    <button class="primary" id="tabPagar" onclick="cambiarVista('pagar')">⬇ Por pagar</button>
+    <button class="ghost" id="tabCobrar" onclick="cambiarVista('cobrar')">⬆ Por cobrar</button>
+</div>
+
+<div class="panel" id="vistaPagar">
+    <div class="grid" style="grid-template-columns:1fr auto;gap:12px;align-items:end;margin-bottom:18px;">
+        <div class="field">
+            <label>Origen</label>
+            <select id="filtroOrigen" onchange="cargarPagar()">
+                <option value="">Todos</option>
+                <option value="PAGO_PROVEEDOR">Pago a proveedores (SP-)</option>
+                <option value="MANTENIMIENTO">Mantenimientos y gestorías (OC-)</option>
+            </select>
+        </div>
+        <button class="primary" onclick="cargarPagar()">🔄 Actualizar</button>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Folio</th>
+                <th>Origen</th>
+                <th>Beneficiario</th>
+                <th>Concepto</th>
+                <th>Orden de compra</th>
+                <th class="text-right">Monto</th>
+                <th class="text-center">Acciones</th>
+            </tr>
+        </thead>
+        <tbody id="cuerpoPagar">
+            <tr><td colspan="7" class="text-center hint">Cargando...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<div class="panel" id="vistaCobrar" hidden>
+    <table>
+        <thead>
+            <tr>
+                <th>Folio</th>
+                <th>Periodo facturado</th>
+                <th>Fecha de pago</th>
+                <th>Estatus en CXC</th>
+                <th class="text-right">Total</th>
+                <th class="text-center">Acciones</th>
+            </tr>
+        </thead>
+        <tbody id="cuerpoCobrar">
+            <tr><td colspan="6" class="text-center hint">Cargando...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<!-- MODAL: APLICAR -->
+<div class="modal fade" id="modalAplicar" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="tituloAplicar">Aplicar</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="aOrigen">
+                <input type="hidden" id="aId">
+                <div id="resumenAplicar" class="resumen" style="margin-bottom:14px;"></div>
+
+                <div class="field" style="margin-bottom:10px;">
+                    <label>Cuenta *</label>
+                    <select id="aCuenta"><option value="">Elige la cuenta</option></select>
+                </div>
+                <div class="grid grid-2" style="margin-bottom:10px;">
+                    <div class="field"><label>Fecha *</label><input type="date" id="aFecha"></div>
+                    <div class="field"><label>Referencia *</label><input type="text" id="aReferencia" placeholder="Folio de la transferencia"></div>
+                </div>
+                <div class="field" id="campoMonto" style="margin-bottom:10px;" hidden>
+                    <label>Monto cobrado</label>
+                    <input type="number" id="aMonto" step="0.01" min="0">
+                    <span class="hint">Se puede cobrar menos de lo facturado (una retención, una nota de crédito).</span>
+                </div>
+                <div class="field">
+                    <label>Comprobante (PDF/JPG/PNG)</label>
+                    <input type="file" id="aComprobante" accept="application/pdf,image/jpeg,image/png">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ghost" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="primary" id="btnAplicar" onclick="aplicar()">Aplicar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+    const formatMoney = (v) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(v) || 0);
+    const usuario = () => localStorage.getItem('username') || 'Sistema';
+
+    function formatoFecha(valor) {
+        if (!valor) return '—';
+        const [a, m, d] = String(valor).split('-');
+        return d ? `${d}/${m}/${a}` : valor;
+    }
+
+    let modalAplicar;
+    // Los renglones se guardan y al botón solo se le pasa su posición:
+    // meter el objeto en el onclick se rompe con una comilla.
+    let porPagar = [];
+    let porCobrar = [];
+
+    async function cargarCuentas() {
+        try {
+            const json = await (await fetch('/api/banco/cuentas?activas=1')).json();
+            if (!json.success) return;
+            document.getElementById('aCuenta').innerHTML = '<option value="">Elige la cuenta</option>' +
+                json.data.map(c =>
+                    `<option value="${c.ID_CUENTA}">${escapeHtml(c.ALIAS)} — saldo ${formatMoney(c.SALDO)}</option>`).join('');
+        } catch (error) {
+            console.error('Error al cargar cuentas:', error);
+        }
+    }
+
+    function cambiarVista(cual) {
+        const pagar = cual === 'pagar';
+        document.getElementById('vistaPagar').hidden = !pagar;
+        document.getElementById('vistaCobrar').hidden = pagar;
+        document.getElementById('tabPagar').className = pagar ? 'primary' : 'ghost';
+        document.getElementById('tabCobrar').className = pagar ? 'ghost' : 'primary';
+    }
+
+    async function cargarPagar() {
+        const tbody = document.getElementById('cuerpoPagar');
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">Cargando...</td></tr>';
+
+        const origen = document.getElementById('filtroOrigen').value;
+        try {
+            const json = await (await fetch(`/api/banco/por-pagar${origen ? `?origen=${origen}` : ''}`)).json();
+            if (!json.success) return showAlert(json.message, 'error');
+
+            porPagar = json.data;
+            document.getElementById('kpiPagar').textContent = formatMoney(json.totales.monto);
+            document.getElementById('kpiPagarNum').textContent = `${json.totales.numero} orden(es)`;
+
+            if (porPagar.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">No hay nada autorizado pendiente de pago. 👌</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            porPagar.forEach((p, i) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(p.FOLIO || '—')}</td>
+                    <td><span class="badge badge-info">${escapeHtml(p.ORIGEN_TEXTO)}</span></td>
+                    <td>${escapeHtml(p.BENEFICIARIO)}</td>
+                    <td>${escapeHtml(p.DESCRIPCION || '—')}
+                        <span class="hint" style="display:block;">Autorizó ${escapeHtml(p.AUTORIZADA_POR || '—')}</span></td>
+                    <td>${p.OC_FILE_PATH
+                        ? `<a class="link-ver" href="/${escapeHtml(p.OC_FILE_PATH)}" target="_blank">📄 ${escapeHtml(p.NUMERO_OC || 'Ver OC')}</a>`
+                        : `<span style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(p.NUMERO_OC || '—')}</span>`}</td>
+                    <td class="text-right" style="font-weight:700;">${formatMoney(p.MONTO)}</td>
+                    <td class="text-center">
+                        <button class="primary" onclick="abrirAplicar('pagar', ${i})">💵 Pagar</button>
+                    </td>`;
+                tbody.appendChild(tr);
+            });
+        } catch (error) {
+            console.error('Error al cargar lo que está por pagar:', error);
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+        }
+    }
+
+    async function cargarCobrar() {
+        const tbody = document.getElementById('cuerpoCobrar');
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">Cargando...</td></tr>';
+
+        try {
+            const json = await (await fetch('/api/banco/por-cobrar')).json();
+            if (!json.success) return showAlert(json.message, 'error');
+
+            porCobrar = json.data;
+            document.getElementById('kpiCobrar').textContent = formatMoney(json.totales.monto);
+            // El KPI solo cuenta lo que sigue pendiente en CXC. Las que ya
+            // se marcaron pagadas allá pero no tienen su deposito en el
+            // banco se siguen listando, con su aviso, para poder
+            // registrarlo; sumarlas al total por cobrar seria mentir.
+            document.getElementById('kpiCobrarNum').textContent = `${json.totales.numero} factura(s)` +
+                (json.totales.sinRegistrar ? ` · ${json.totales.sinRegistrar} ya pagada(s) sin depósito registrado` : '');
+
+            if (porCobrar.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">No hay facturas pendientes de registrar su cobro.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            porCobrar.forEach((f, i) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(f.FOLIO)}</td>
+                    <td>${formatoFecha(f.FECHA_INICIO_MOVIMIENTOS)} — ${formatoFecha(f.FECHA_FIN_MOVIMIENTOS)}</td>
+                    <td>${formatoFecha(f.FECHA_PAGO_GENERAL)}</td>
+                    <td>${f.YA_MARCADA_PAGADA
+                        ? '<span class="badge badge-warn" title="Se cobró fuera del sistema: solo falta registrar el depósito en el banco.">Pagada sin depósito</span>'
+                        : '<span class="badge badge-info">Pendiente</span>'}</td>
+                    <td class="text-right" style="font-weight:700;">${formatMoney(f.TOTAL_FACTURA)}</td>
+                    <td class="text-center">
+                        <button class="primary" onclick="abrirAplicar('cobrar', ${i})">💰 Cobrar</button>
+                    </td>`;
+                tbody.appendChild(tr);
+            });
+        } catch (error) {
+            console.error('Error al cargar las facturas por cobrar:', error);
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+        }
+    }
+
+    function abrirAplicar(modo, indice) {
+        const esPago = modo === 'pagar';
+        const fila = esPago ? porPagar[indice] : porCobrar[indice];
+        if (!fila) return;
+
+        document.getElementById('aOrigen').value = esPago ? fila.ORIGEN : 'FACTURA_CXC';
+        document.getElementById('aId').value = esPago ? fila.ID_ORIGEN : fila.ID_FACTURA;
+        document.getElementById('aReferencia').value = '';
+        document.getElementById('aComprobante').value = '';
+        document.getElementById('aFecha').value = new Date().toISOString().split('T')[0];
+
+        document.getElementById('tituloAplicar').textContent = esPago ? '💵 Registrar el pago' : '💰 Registrar el cobro';
+        document.getElementById('btnAplicar').textContent = esPago ? 'Pagar' : 'Cobrar';
+
+        document.getElementById('campoMonto').hidden = esPago;
+        if (!esPago) document.getElementById('aMonto').value = Number(fila.TOTAL_FACTURA).toFixed(2);
+
+        document.getElementById('resumenAplicar').innerHTML = esPago
+            ? `<div><b>${escapeHtml(fila.FOLIO || '')}</b> — ${escapeHtml(fila.BENEFICIARIO)}</div>
+               <div>${escapeHtml(fila.DESCRIPCION || '')}</div>
+               <div>Sale del banco: <b style="color:var(--bad);">${formatMoney(fila.MONTO)}</b></div>`
+            : `<div><b>${escapeHtml(fila.FOLIO)}</b></div>
+               <div>Entra al banco: <b style="color:var(--ok);">${formatMoney(fila.TOTAL_FACTURA)}</b></div>`;
+
+        modalAplicar.show();
+    }
+
+    async function aplicar() {
+        const origen = document.getElementById('aOrigen').value;
+        const id = document.getElementById('aId').value;
+        const esCobro = origen === 'FACTURA_CXC';
+
+        const datos = new FormData();
+        datos.append('idCuenta', document.getElementById('aCuenta').value);
+        datos.append('fecha', document.getElementById('aFecha').value);
+        datos.append('referencia', document.getElementById('aReferencia').value);
+        datos.append('usuario', usuario());
+        if (esCobro) datos.append('monto', document.getElementById('aMonto').value);
+        const archivo = document.getElementById('aComprobante').files[0];
+        if (archivo) datos.append('comprobante', archivo);
+
+        const url = esCobro
+            ? `/api/banco/por-cobrar/${id}/cobrar`
+            : `/api/banco/por-pagar/${origen}/${id}/pagar`;
+
+        try {
+            const json = await (await fetch(url, { method: 'POST', body: datos })).json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) {
+                modalAplicar.hide();
+                cargarCuentas();
+                cargarPagar();
+                cargarCobrar();
+            }
+        } catch (error) {
+            console.error('Error al aplicar:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        modalAplicar = new bootstrap.Modal(document.getElementById('modalAplicar'));
+        await cargarCuentas();
+        cargarPagar();
+        cargarCobrar();
+    });
+</script>
+
+</body>
+</html>

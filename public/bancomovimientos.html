@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ingresos y Egresos - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="js/ui-alert.js"></script>
+</head>
+<body>
+
+<div class="brand">
+    <h1>💱 Ingresos y Egresos</h1>
+    <a href="dashboard.html" class="link-plain tag">← Volver a menu principal</a>
+</div>
+<p class="hint" style="margin-top:-14px;margin-bottom:20px;">
+    Todo lo que entra y sale del banco. Los pagos de órdenes y los cobros de facturas se registran solos
+    desde <b>Pagos por Aplicar</b>; aquí se captura lo demás.
+</p>
+
+<div class="grid grid-3" style="margin-bottom:18px;">
+    <div class="stat-card"><div class="stat-label">⬆ Ingresos</div><div id="kpiIngresos" class="stat-value ok">—</div></div>
+    <div class="stat-card"><div class="stat-label">⬇ Egresos</div><div id="kpiEgresos" class="stat-value bad">—</div></div>
+    <div class="stat-card"><div class="stat-label">= Diferencia del periodo</div><div id="kpiDiferencia" class="stat-value">—</div></div>
+</div>
+
+<div class="panel">
+    <div class="grid" style="grid-template-columns:1.2fr 1fr 1fr 1fr 1fr 1.2fr auto auto;gap:12px;align-items:end;margin-bottom:18px;">
+        <div class="field">
+            <label>Cuenta</label>
+            <select id="filtroCuenta"><option value="">Todas</option></select>
+        </div>
+        <div class="field">
+            <label>Tipo</label>
+            <select id="filtroTipo">
+                <option value="">Todos</option>
+                <option value="INGRESO">Ingresos</option>
+                <option value="EGRESO">Egresos</option>
+            </select>
+        </div>
+        <div class="field">
+            <label>Origen</label>
+            <select id="filtroOrigen">
+                <option value="">Todos</option>
+                <option value="MANUAL">Captura manual</option>
+                <option value="PAGO_PROVEEDOR">Pago a proveedor</option>
+                <option value="MANTENIMIENTO">Mantenimiento</option>
+                <option value="FACTURA_CXC">Cobro de factura</option>
+            </select>
+        </div>
+        <div class="field"><label>Desde</label><input type="date" id="filtroDesde"></div>
+        <div class="field"><label>Hasta</label><input type="date" id="filtroHasta"></div>
+        <div class="field"><label>Buscar</label><input type="text" id="filtroBusqueda" placeholder="Concepto o referencia"></div>
+        <button class="primary" onclick="cargar()">🔍 Buscar</button>
+        <button class="primary" onclick="abrirAlta()">➕ Nuevo</button>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Cuenta</th>
+                <th>Concepto</th>
+                <th>Referencia</th>
+                <th>Origen</th>
+                <th class="text-right">Cargo</th>
+                <th class="text-right">Abono</th>
+                <th>Comprobante</th>
+                <th class="text-center">Acciones</th>
+            </tr>
+        </thead>
+        <tbody id="tablaCuerpo">
+            <tr><td colspan="9" class="text-center hint">Cargando...</td></tr>
+        </tbody>
+    </table>
+    <p class="hint" id="contador" style="margin-top:10px;"></p>
+</div>
+
+<!-- MODAL: MOVIMIENTO -->
+<div class="modal fade" id="modalMovimiento" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">➕ Nuevo movimiento</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="grid grid-3" style="margin-bottom:10px;">
+                    <div class="field">
+                        <label>Cuenta *</label>
+                        <select id="fCuenta"><option value="">Elige la cuenta</option></select>
+                    </div>
+                    <div class="field">
+                        <label>Tipo *</label>
+                        <select id="fTipo">
+                            <option value="INGRESO">Ingreso (entra dinero)</option>
+                            <option value="EGRESO">Egreso (sale dinero)</option>
+                        </select>
+                    </div>
+                    <div class="field"><label>Fecha *</label><input type="date" id="fFecha"></div>
+                </div>
+                <div class="field" style="margin-bottom:10px;">
+                    <label>Concepto *</label>
+                    <input type="text" id="fConcepto" placeholder="De qué se trata el movimiento">
+                </div>
+                <div class="grid grid-2" style="margin-bottom:10px;">
+                    <div class="field"><label>Monto *</label><input type="number" id="fMonto" step="0.01" min="0" placeholder="0.00"></div>
+                    <div class="field"><label>Referencia</label><input type="text" id="fReferencia" placeholder="Folio de la transferencia"></div>
+                </div>
+                <div class="field">
+                    <label>Comprobante (PDF/JPG/PNG)</label>
+                    <input type="file" id="fComprobante" accept="application/pdf,image/jpeg,image/png">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ghost" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="primary" onclick="guardar()">💾 Registrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+    const formatMoney = (v) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(v) || 0);
+    const usuario = () => localStorage.getItem('username') || 'Sistema';
+
+    function formatoFecha(valor) {
+        if (!valor) return '—';
+        const [a, m, d] = String(valor).split('-');
+        return d ? `${d}/${m}/${a}` : valor;
+    }
+
+    let modalMovimiento;
+
+    async function cargarCuentas() {
+        try {
+            const json = await (await fetch('/api/banco/cuentas')).json();
+            if (!json.success) return;
+            const todas = json.data.map(c =>
+                `<option value="${c.ID_CUENTA}">${escapeHtml(c.ALIAS)} — ${escapeHtml(c.BANCO_NAME)}</option>`).join('');
+            document.getElementById('filtroCuenta').innerHTML = '<option value="">Todas</option>' + todas;
+
+            // Para capturar solo se ofrecen las activas: una cuenta dada
+            // de baja no debería recibir movimientos nuevos.
+            document.getElementById('fCuenta').innerHTML = '<option value="">Elige la cuenta</option>' +
+                json.data.filter(c => c.STATUS === 1).map(c =>
+                    `<option value="${c.ID_CUENTA}">${escapeHtml(c.ALIAS)} — ${escapeHtml(c.BANCO_NAME)}</option>`).join('');
+        } catch (error) {
+            console.error('Error al cargar cuentas:', error);
+        }
+    }
+
+    async function cargar() {
+        const tbody = document.getElementById('tablaCuerpo');
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">Cargando...</td></tr>';
+
+        const params = new URLSearchParams();
+        const agrega = (clave, id) => {
+            const v = document.getElementById(id).value.trim();
+            if (v) params.set(clave, v);
+        };
+        agrega('idCuenta', 'filtroCuenta');
+        agrega('tipo', 'filtroTipo');
+        agrega('origen', 'filtroOrigen');
+        agrega('desde', 'filtroDesde');
+        agrega('hasta', 'filtroHasta');
+        agrega('busqueda', 'filtroBusqueda');
+
+        try {
+            const json = await (await fetch(`/api/banco/movimientos?${params}`)).json();
+            if (!json.success) return showAlert(json.message, 'error');
+
+            document.getElementById('kpiIngresos').textContent = formatMoney(json.totales.ingresos);
+            document.getElementById('kpiEgresos').textContent = formatMoney(json.totales.egresos);
+            const dif = document.getElementById('kpiDiferencia');
+            dif.textContent = formatMoney(json.totales.diferencia);
+            dif.className = 'stat-value ' + (json.totales.diferencia < 0 ? 'bad' : 'ok');
+
+            if (json.data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">No hay movimientos con estos filtros.</td></tr>';
+                document.getElementById('contador').textContent = '';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            json.data.forEach(m => {
+                const esIngreso = m.TIPO === 'INGRESO';
+                const manual = m.ORIGEN === 'MANUAL';
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${formatoFecha(m.FECHA)}</td>
+                    <td>${escapeHtml(m.CUENTA)}<span class="hint" style="display:block;">${escapeHtml(m.BANCO_NAME)}</span></td>
+                    <td>${escapeHtml(m.CONCEPTO)}</td>
+                    <td style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(m.REFERENCIA || '—')}</td>
+                    <td><span class="badge ${manual ? 'badge-muted' : 'badge-info'}">${escapeHtml(m.ORIGEN_TEXTO)}</span></td>
+                    <td class="text-right" style="color:var(--bad);">${esIngreso ? '' : formatMoney(m.MONTO)}</td>
+                    <td class="text-right" style="color:var(--ok);">${esIngreso ? formatMoney(m.MONTO) : ''}</td>
+                    <td>${m.FILE_PATH
+                        ? `<a class="link-ver" href="/${escapeHtml(m.FILE_PATH)}" target="_blank">📄 Ver</a>`
+                        : '<span class="hint">—</span>'}</td>
+                    <td class="text-center">
+                        ${manual
+                            ? `<button class="ghost" title="Borrar" onclick="borrar(${m.ID_MOVIMIENTO})">🗑</button>`
+                            : '<span class="hint" title="Viene de otro módulo">🔒</span>'}
+                    </td>`;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById('contador').textContent = `Mostrando ${json.data.length} movimiento(s)`;
+        } catch (error) {
+            console.error('Error al cargar movimientos:', error);
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+        }
+    }
+
+    function abrirAlta() {
+        ['fCuenta', 'fConcepto', 'fMonto', 'fReferencia'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('fTipo').value = 'INGRESO';
+        document.getElementById('fFecha').value = new Date().toISOString().split('T')[0];
+        document.getElementById('fComprobante').value = '';
+        modalMovimiento.show();
+    }
+
+    async function guardar() {
+        const datos = new FormData();
+        datos.append('idCuenta', document.getElementById('fCuenta').value);
+        datos.append('tipo', document.getElementById('fTipo').value);
+        datos.append('fecha', document.getElementById('fFecha').value);
+        datos.append('concepto', document.getElementById('fConcepto').value);
+        datos.append('monto', document.getElementById('fMonto').value);
+        datos.append('referencia', document.getElementById('fReferencia').value);
+        datos.append('usuario', usuario());
+        const archivo = document.getElementById('fComprobante').files[0];
+        if (archivo) datos.append('comprobante', archivo);
+
+        try {
+            const res = await fetch('/api/banco/movimientos', { method: 'POST', body: datos });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) { modalMovimiento.hide(); cargar(); }
+        } catch (error) {
+            console.error('Error al registrar el movimiento:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    async function borrar(id) {
+        if (!await showConfirm('¿Borrar este movimiento? El saldo de la cuenta se recalcula.')) return;
+        try {
+            const json = await (await fetch(`/api/banco/movimientos/${id}`, { method: 'DELETE' })).json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) cargar();
+        } catch (error) {
+            console.error('Error al borrar el movimiento:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        modalMovimiento = new bootstrap.Modal(document.getElementById('modalMovimiento'));
+        document.getElementById('filtroBusqueda').addEventListener('keydown', ev => {
+            if (ev.key === 'Enter') cargar();
+        });
+        await cargarCuentas();
+        cargar();
+    });
+</script>
+
+</body>
+</html>

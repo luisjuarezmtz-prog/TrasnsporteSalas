@@ -45,6 +45,7 @@ app.use('/api', require('./routes/mantenimientos'));
 app.use('/api', require('./routes/vencimientos'));
 app.use('/api', require('./routes/comprobacionGastos'));
 app.use('/api', require('./routes/pagosProveedores'));
+app.use('/api', require('./routes/banco'));
 app.use('/api', require('./routes/checks').router);
 
 // Ruta heredada que el frontend original llama sin el prefijo /api

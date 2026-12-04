@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estado de Cuenta - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="js/ui-alert.js"></script>
+</head>
+<body>
+
+<div class="brand">
+    <h1>📑 Estado de Cuenta</h1>
+    <a href="dashboard.html" class="link-plain tag">← Volver a menu principal</a>
+</div>
+<p class="hint" style="margin-top:-14px;margin-bottom:20px;">
+    El movimiento de una cuenta en un periodo, con su saldo arrastrado renglón por renglón. El saldo
+    inicial ya trae todo lo que pasó antes del periodo, para que se pueda conciliar contra el banco.
+</p>
+
+<div class="panel">
+    <div class="grid" style="grid-template-columns:1.6fr 1fr 1fr auto auto auto;gap:12px;align-items:end;">
+        <div class="field">
+            <label>Cuenta *</label>
+            <select id="filtroCuenta" onchange="cargar()"><option value="">Elige la cuenta</option></select>
+        </div>
+        <div class="field"><label>Desde</label><input type="date" id="filtroDesde"></div>
+        <div class="field"><label>Hasta</label><input type="date" id="filtroHasta"></div>
+        <button class="primary" onclick="cargar()">🔍 Consultar</button>
+        <button class="ghost" onclick="exportarExcel()">📊 Excel</button>
+        <button class="ghost" onclick="exportarPdf()">📄 PDF</button>
+    </div>
+</div>
+
+<div class="grid grid-4" style="margin:18px 0;">
+    <div class="stat-card"><div class="stat-label">Saldo inicial</div><div id="kpiInicial" class="stat-value">—</div></div>
+    <div class="stat-card"><div class="stat-label">⬆ Ingresos</div><div id="kpiIngresos" class="stat-value ok">—</div></div>
+    <div class="stat-card"><div class="stat-label">⬇ Egresos</div><div id="kpiEgresos" class="stat-value bad">—</div></div>
+    <div class="stat-card"><div class="stat-label">Saldo final</div><div id="kpiFinal" class="stat-value">—</div></div>
+</div>
+
+<div class="panel">
+    <div id="encabezadoCuenta" class="hint" style="margin-bottom:14px;"></div>
+    <table>
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Concepto</th>
+                <th>Referencia</th>
+                <th>Origen</th>
+                <th class="text-right">Cargo</th>
+                <th class="text-right">Abono</th>
+                <th class="text-right">Saldo</th>
+            </tr>
+        </thead>
+        <tbody id="tablaCuerpo">
+            <tr><td colspan="7" class="text-center hint">Elige una cuenta para ver su estado de cuenta.</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+    const formatMoney = (v) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(v) || 0);
+
+    function formatoFecha(valor) {
+        if (!valor) return '—';
+        const [a, m, d] = String(valor).split('-');
+        return d ? `${d}/${m}/${a}` : valor;
+    }
+
+    let estado = null;
+
+    function parametros() {
+        const params = new URLSearchParams();
+        const cuenta = document.getElementById('filtroCuenta').value;
+        if (cuenta) params.set('idCuenta', cuenta);
+        const desde = document.getElementById('filtroDesde').value;
+        if (desde) params.set('desde', desde);
+        const hasta = document.getElementById('filtroHasta').value;
+        if (hasta) params.set('hasta', hasta);
+        return params;
+    }
+
+    async function cargarCuentas() {
+        try {
+            const json = await (await fetch('/api/banco/cuentas')).json();
+            if (!json.success) return;
+            document.getElementById('filtroCuenta').innerHTML = '<option value="">Elige la cuenta</option>' +
+                json.data.map(c =>
+                    `<option value="${c.ID_CUENTA}">${escapeHtml(c.ALIAS)} — ${escapeHtml(c.BANCO_NAME)}</option>`).join('');
+        } catch (error) {
+            console.error('Error al cargar cuentas:', error);
+        }
+    }
+
+    async function cargar() {
+        const tbody = document.getElementById('tablaCuerpo');
+        if (!document.getElementById('filtroCuenta').value) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">Elige una cuenta para ver su estado de cuenta.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">Cargando...</td></tr>';
+
+        try {
+            const json = await (await fetch(`/api/banco/estado-cuenta?${parametros()}`)).json();
+            if (!json.success) return showAlert(json.message, 'error');
+
+            estado = json;
+            const c = json.cuenta;
+            document.getElementById('encabezadoCuenta').innerHTML =
+                `<b>${escapeHtml(c.ALIAS)}</b> — ${escapeHtml(c.BANCO_NAME)}` +
+                (c.NUMERO_CUENTA ? ` · Cuenta ${escapeHtml(c.NUMERO_CUENTA)}` : '') +
+                ` · Periodo ${json.periodo.desde ? formatoFecha(json.periodo.desde) : 'desde el inicio'} al ${json.periodo.hasta ? formatoFecha(json.periodo.hasta) : 'hoy'}`;
+
+            document.getElementById('kpiInicial').textContent = formatMoney(json.resumen.saldoInicial);
+            document.getElementById('kpiIngresos').textContent = formatMoney(json.resumen.ingresos);
+            document.getElementById('kpiEgresos').textContent = formatMoney(json.resumen.egresos);
+            const final = document.getElementById('kpiFinal');
+            final.textContent = formatMoney(json.resumen.saldoFinal);
+            final.className = 'stat-value ' + (json.resumen.saldoFinal < 0 ? 'bad' : 'ok');
+
+            if (json.data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">Sin movimientos en este periodo.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            json.data.forEach(m => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${formatoFecha(m.FECHA)}</td>
+                    <td>${escapeHtml(m.CONCEPTO)}</td>
+                    <td style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(m.REFERENCIA || '—')}</td>
+                    <td><span class="badge ${m.ORIGEN === 'MANUAL' ? 'badge-muted' : 'badge-info'}">${escapeHtml(m.ORIGEN_TEXTO)}</span></td>
+                    <td class="text-right" style="color:var(--bad);">${m.CARGO ? formatMoney(m.CARGO) : ''}</td>
+                    <td class="text-right" style="color:var(--ok);">${m.ABONO ? formatMoney(m.ABONO) : ''}</td>
+                    <td class="text-right" style="font-weight:700;">${formatMoney(m.SALDO)}</td>`;
+                tbody.appendChild(tr);
+            });
+        } catch (error) {
+            console.error('Error al cargar el estado de cuenta:', error);
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+        }
+    }
+
+    function exportarExcel() {
+        if (!document.getElementById('filtroCuenta').value) return showAlert('Elige primero la cuenta.', 'info');
+        const params = parametros();
+        params.set('formato', 'excel');
+        window.location.href = `/api/banco/estado-cuenta?${params}`;
+    }
+
+    // El PDF se arma con autoTable y no con una captura de pantalla:
+    // así el texto queda seleccionable y la tabla se parte sola en
+    // varias hojas cuando el periodo trae muchos movimientos.
+    function exportarPdf() {
+        if (!estado) return showAlert('Consulta primero el estado de cuenta.', 'info');
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
+        const c = estado.cuenta;
+        const r = estado.resumen;
+
+        doc.setFontSize(14);
+        doc.text('ESTADO DE CUENTA', 40, 40);
+        doc.setFontSize(10);
+        doc.text(`${c.ALIAS} — ${c.BANCO_NAME}${c.NUMERO_CUENTA ? ` · Cuenta ${c.NUMERO_CUENTA}` : ''}`, 40, 58);
+        doc.text(`Periodo: ${estado.periodo.desde ? formatoFecha(estado.periodo.desde) : 'desde el inicio'} al ${estado.periodo.hasta ? formatoFecha(estado.periodo.hasta) : 'hoy'}`, 40, 73);
+
+        doc.autoTable({
+            startY: 88,
+            theme: 'plain',
+            styles: { fontSize: 9, cellPadding: 2 },
+            body: [
+                ['Saldo inicial', formatMoney(r.saldoInicial)],
+                ['Ingresos', formatMoney(r.ingresos)],
+                ['Egresos', formatMoney(r.egresos)],
+                ['Saldo final', formatMoney(r.saldoFinal)],
+            ],
+            columnStyles: { 0: { cellWidth: 90 }, 1: { halign: 'right', cellWidth: 90, fontStyle: 'bold' } },
+        });
+
+        doc.autoTable({
+            startY: doc.lastAutoTable.finalY + 14,
+            head: [['Fecha', 'Concepto', 'Referencia', 'Origen', 'Cargo', 'Abono', 'Saldo']],
+            body: estado.data.map(m => [
+                formatoFecha(m.FECHA),
+                m.CONCEPTO,
+                m.REFERENCIA || '',
+                m.ORIGEN_TEXTO,
+                m.CARGO ? formatMoney(m.CARGO) : '',
+                m.ABONO ? formatMoney(m.ABONO) : '',
+                formatMoney(m.SALDO),
+            ]),
+            styles: { fontSize: 8, cellPadding: 3, overflow: 'linebreak' },
+            headStyles: { fillColor: [224, 163, 46], textColor: 255 },
+            columnStyles: {
+                0: { cellWidth: 55 },
+                2: { cellWidth: 75 },
+                3: { cellWidth: 95 },
+                4: { halign: 'right', cellWidth: 65 },
+                5: { halign: 'right', cellWidth: 65 },
+                6: { halign: 'right', cellWidth: 75, fontStyle: 'bold' },
+            },
+            didDrawPage: (datos) => {
+                doc.setFontSize(8);
+                doc.text(`Página ${datos.pageNumber}`, datos.settings.margin.left, doc.internal.pageSize.getHeight() - 20);
+            },
+        });
+
+        doc.save(`estado-de-cuenta-${c.ALIAS.replace(/[^\w-]+/g, '-')}.pdf`);
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        await cargarCuentas();
+    });
+</script>
+
+</body>
+</html>
