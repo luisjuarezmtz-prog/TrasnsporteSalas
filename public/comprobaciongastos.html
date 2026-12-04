@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Comprobación de Gastos - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="js/ui-alert.js"></script>
+</head>
+<body>
+
+<div class="brand">
+    <h1>🧾 Comprobación de Gastos del Viaje</h1>
+    <a href="dashboard.html" class="link-plain tag">← Volver a menu principal</a>
+</div>
+
+<div class="grid grid-4" style="margin-bottom:18px;">
+    <div class="stat-card"><div class="stat-label">Comprobaciones abiertas</div><div id="kpiAbiertas" class="stat-value amber">—</div></div>
+    <div class="stat-card"><div class="stat-label">Gasto repartido</div><div id="kpiAsignado" class="stat-value">—</div></div>
+    <div class="stat-card"><div class="stat-label">Por comprobar</div><div id="kpiPorComprobar" class="stat-value bad">—</div></div>
+    <div class="stat-card"><div class="stat-label">Ya comprobado</div><div id="kpiComprobado" class="stat-value ok">—</div></div>
+</div>
+
+<div class="panel">
+    <div class="grid" style="grid-template-columns:1fr 1fr 1fr 1fr auto auto;gap:12px;align-items:end;margin-bottom:18px;">
+        <div class="field">
+            <label>Orden</label>
+            <input type="text" id="filtroOrden" placeholder="Ej. 247742">
+        </div>
+        <div class="field">
+            <label>Estatus</label>
+            <select id="filtroEstatus">
+                <option value="">Todas</option>
+                <option value="ABIERTA">Abiertas</option>
+                <option value="CERRADA">Cerradas</option>
+            </select>
+        </div>
+        <div class="field">
+            <label>Entrega desde</label>
+            <input type="date" id="filtroFechaInicio">
+        </div>
+        <div class="field">
+            <label>Hasta</label>
+            <input type="date" id="filtroFechaFin">
+        </div>
+        <button class="primary" onclick="cargarLista()">🔍 Buscar</button>
+        <button class="primary" onclick="abrirModalViajes()">➕ Nueva</button>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Orden</th>
+                <th>Entrega</th>
+                <th>Chofer</th>
+                <th class="text-right">Gasto</th>
+                <th class="text-right">Repartido</th>
+                <th class="text-right">A comprobar</th>
+                <th>Avance</th>
+                <th>Estatus</th>
+                <th class="text-center">Acciones</th>
+            </tr>
+        </thead>
+        <tbody id="tablaCuerpo">
+            <tr><td colspan="9" class="text-center hint">Cargando...</td></tr>
+        </tbody>
+    </table>
+    <p class="hint" id="contador" style="margin-top:10px;"></p>
+</div>
+
+<!-- MODAL: ELEGIR VIAJE -->
+<div class="modal fade" id="modalViajes" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">➕ Abrir comprobación de un viaje</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="hint" style="margin:0 0 12px;">Solo se listan viajes con gasto mayor a 0 que todavía no tienen comprobación.</p>
+                <div class="grid" style="grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end;margin-bottom:14px;">
+                    <div class="field">
+                        <label>Orden</label>
+                        <input type="text" id="buscarOrden" placeholder="Filtrar por orden">
+                    </div>
+                    <div class="field">
+                        <label>Entrega desde</label>
+                        <input type="date" id="buscarFechaInicio">
+                    </div>
+                    <div class="field">
+                        <label>Hasta</label>
+                        <input type="date" id="buscarFechaFin">
+                    </div>
+                    <button type="button" class="primary" onclick="buscarViajes()">🔍 Buscar</button>
+                </div>
+                <table>
+                    <thead>
+                        <tr><th>Orden</th><th>Entrega</th><th>CEDIS</th><th>Chofer</th><th class="text-right">Gasto</th><th class="text-center">Abrir</th></tr>
+                    </thead>
+                    <tbody id="tablaViajes"><tr><td colspan="6" class="text-center hint">Busca un viaje.</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: COMPROBACIÓN -->
+<div class="modal fade" id="modalComprobacion" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="tituloModal">Comprobación</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="idComprobacion">
+                <div id="bandaEstatus" class="hint" style="margin:0 0 14px;"></div>
+
+                <h6 class="seccion">Datos del viaje</h6>
+                <div class="grid grid-4" style="margin-bottom:10px;">
+                    <div class="field"><label>Orden</label><input type="text" id="verOrden" disabled></div>
+                    <div class="field"><label>Entrega</label><input type="text" id="verEntrega" disabled></div>
+                    <div class="field"><label>Gasto del viaje</label><input type="text" id="verGasto" disabled></div>
+                    <div class="field">
+                        <label>Chofer / empleado</label>
+                        <select id="idEmpleado"><option value="">-- Seleccione --</option></select>
+                    </div>
+                </div>
+                <p class="hint" id="avisoDesfase" style="margin:0 0 10px;" hidden></p>
+                <div class="field" style="margin-bottom:8px;">
+                    <label>Observaciones</label>
+                    <textarea id="observaciones" rows="2"></textarea>
+                </div>
+                <div class="actions" style="margin-bottom:8px;">
+                    <button type="button" class="ghost" onclick="guardarEncabezado()">💾 Guardar datos</button>
+                </div>
+
+                <h6 class="seccion">Reparto del gasto</h6>
+                <p class="hint" style="margin:0 0 12px;">
+                    Reparte el gasto a mano en los tres rubros. Los dos primeros son depósitos al chofer,
+                    así que piden su comprobante. <b>Solo se le comprueba lo de tarjeta personal y efectivo</b>:
+                    la tarjeta interna es de la empresa y se controla con su propio estado de cuenta.
+                </p>
+                <div id="contenedorRubros"></div>
+
+                <div class="grid grid-4" style="margin:16px 0;">
+                    <div class="stat-card"><div class="stat-label">Repartido</div><div id="tAsignado" class="stat-value">—</div></div>
+                    <div class="stat-card"><div class="stat-label">Por repartir</div><div id="tPorAsignar" class="stat-value amber">—</div></div>
+                    <div class="stat-card"><div class="stat-label">A comprobar</div><div id="tAComprobar" class="stat-value">—</div></div>
+                    <div class="stat-card"><div class="stat-label">Pendiente</div><div id="tPendiente" class="stat-value bad">—</div></div>
+                </div>
+
+                <h6 class="seccion">Comprobaciones del chofer</h6>
+                <p class="hint" id="avisoComprobacion" style="margin:0 0 12px;"></p>
+                <div class="grid" style="grid-template-columns:1fr 2fr 1fr 1.5fr auto;gap:12px;align-items:end;margin-bottom:12px;">
+                    <div class="field"><label>Fecha</label><input type="date" id="dFecha"></div>
+                    <div class="field"><label>Concepto</label><input type="text" id="dConcepto" placeholder="Ej. Diesel, casetas, hospedaje"></div>
+                    <div class="field"><label>Monto</label><input type="number" id="dMonto" min="0" step="0.01"></div>
+                    <div class="field"><label>Comprobante (PDF/JPG/PNG)</label><input type="file" id="dArchivo" accept="application/pdf,image/png,image/jpeg"></div>
+                    <button type="button" class="ghost" id="btnAgregarDetalle" onclick="agregarDetalle()">➕ Agregar</button>
+                </div>
+                <table>
+                    <thead>
+                        <tr><th>Fecha</th><th>Concepto</th><th class="text-right">Monto</th><th>Comprobante</th><th>Usuario</th><th class="text-center">Acciones</th></tr>
+                    </thead>
+                    <tbody id="tablaDetalle"><tr><td colspan="6" class="text-center hint">Sin comprobaciones.</td></tr></tbody>
+                    <tfoot>
+                        <tr style="font-weight:700;">
+                            <td colspan="2" class="text-right">COMPROBADO:</td>
+                            <td class="text-right" id="totalDetalle">—</td>
+                            <td colspan="3"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <div class="modal-footer" style="flex-wrap:wrap;gap:8px;">
+                <div id="accionesEstatus" style="display:flex;gap:8px;margin-right:auto;"></div>
+                <button type="button" class="ghost" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .seccion {
+        font-family: var(--mono); font-size: 12px; text-transform: uppercase;
+        color: var(--amber); border-bottom: 1px solid var(--line);
+        padding-bottom: 6px; margin: 22px 0 14px;
+    }
+    .seccion:first-of-type { margin-top: 0; }
+    .rubro-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; margin-bottom: 12px; }
+    .rubro-card h4 { margin: 0 0 10px; font-size: 13px; font-family: var(--mono); text-transform: uppercase; }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+    const formatMoney = (v) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(v || 0);
+    function formatoFecha(iso) {
+        if (!iso) return '—';
+        const [a, m, d] = String(iso).slice(0, 10).split('-');
+        return `${d}/${m}/${a}`;
+    }
+
+    // El orden en que se pintan los rubros. 'deposito' marca los que
+    // exigen comprobante; 'comprobable' los que el chofer debe comprobar.
+    const RUBROS = [
+        { clave: 'TARJETA_INTERNA',  etiqueta: '💳 Tarjeta de gastos interna', deposito: true,  comprobable: false, ligaEmpleado: true },
+        { clave: 'TARJETA_PERSONAL', etiqueta: '🏦 Tarjeta personal del chofer', deposito: true,  comprobable: true,  ligaEmpleado: false },
+        { clave: 'EFECTIVO',         etiqueta: '💵 Efectivo',                   deposito: false, comprobable: true,  ligaEmpleado: false },
+    ];
+
+    let modalViajes, modalComprobacion;
+    let empleados = [];
+    let comprobacionActual = null;
+
+    // ───────────────────────── LISTADO ─────────────────────────
+    async function cargarLista() {
+        const tbody = document.getElementById('tablaCuerpo');
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">Cargando...</td></tr>';
+
+        const params = new URLSearchParams();
+        const orden = document.getElementById('filtroOrden').value.trim();
+        const estatus = document.getElementById('filtroEstatus').value;
+        const d = document.getElementById('filtroFechaInicio').value;
+        const h = document.getElementById('filtroFechaFin').value;
+        if (orden) params.set('orden', orden);
+        if (estatus) params.set('estatus', estatus);
+        if (d && h) { params.set('fechaInicio', d); params.set('fechaFin', h); }
+
+        try {
+            const res = await fetch(`/api/comprobacion-gastos?${params.toString()}`);
+            const json = await res.json();
+
+            if (!json.success || json.data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">No hay comprobaciones con este filtro.</td></tr>';
+                document.getElementById('contador').textContent = '';
+                pintarKpis([]);
+                return;
+            }
+
+            tbody.innerHTML = '';
+            json.data.forEach(c => {
+                const t = c.totales;
+                const avance = t.aComprobar > 0 ? Math.round((t.comprobado / t.aComprobar) * 100) : 0;
+                const abierta = c.ESTATUS === 'ABIERTA';
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(c.ORDEN)}</td>
+                    <td>${formatoFecha(c.FECHA_ENTREGA)}</td>
+                    <td>${escapeHtml(c.EMPLEADO || '—')}</td>
+                    <td class="text-right">${formatMoney(c.MONTO_GASTOS)}</td>
+                    <td class="text-right">${formatMoney(t.asignado)}${t.porAsignar > 0.005
+                        ? `<span class="hint" style="display:block;color:var(--amber);">faltan ${formatMoney(t.porAsignar)}</span>` : ''}</td>
+                    <td class="text-right">${formatMoney(t.aComprobar)}</td>
+                    <td style="width:150px;">
+                        <div style="display:flex;align-items:center;gap:8px;">
+                            <div class="progress-track" style="flex:1;">
+                                <div class="progress-fill ${t.cubierto ? 'ok' : ''}" style="width:${Math.min(avance, 100)}%;"></div>
+                            </div>
+                            <span class="hint" style="margin:0;">${avance}%</span>
+                        </div>
+                    </td>
+                    <td><span class="badge ${abierta ? 'badge-warn' : 'badge-ok'}">${abierta ? 'Abierta' : 'Cerrada'}</span></td>
+                    <td class="text-center"><button class="ghost" title="Abrir" onclick="abrirComprobacion(${c.ID_COMPROBACION})">✏️</button></td>`;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById('contador').textContent = `Mostrando ${json.data.length} comprobación(es)`;
+            pintarKpis(json.data);
+        } catch (error) {
+            console.error('Error al cargar la lista:', error);
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+        }
+    }
+
+    function pintarKpis(datos) {
+        const abiertas = datos.filter(c => c.ESTATUS === 'ABIERTA').length;
+        const sum = (f) => datos.reduce((a, c) => a + f(c.totales), 0);
+        document.getElementById('kpiAbiertas').textContent = abiertas;
+        document.getElementById('kpiAsignado').textContent = formatMoney(sum(t => t.asignado));
+        document.getElementById('kpiPorComprobar').textContent = formatMoney(sum(t => Math.max(t.pendienteComprobar, 0)));
+        document.getElementById('kpiComprobado').textContent = formatMoney(sum(t => t.comprobado));
+    }
+
+    // ───────────────────────── ELEGIR VIAJE ─────────────────────────
+    function abrirModalViajes() {
+        document.getElementById('tablaViajes').innerHTML = '<tr><td colspan="6" class="text-center hint">Busca un viaje.</td></tr>';
+        modalViajes.show();
+        buscarViajes();
+    }
+
+    async function buscarViajes() {
+        const tbody = document.getElementById('tablaViajes');
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">Buscando...</td></tr>';
+
+        const params = new URLSearchParams();
+        const orden = document.getElementById('buscarOrden').value.trim();
+        const d = document.getElementById('buscarFechaInicio').value;
+        const h = document.getElementById('buscarFechaFin').value;
+        if (orden) params.set('orden', orden);
+        if (d && h) { params.set('fechaInicio', d); params.set('fechaFin', h); }
+
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/viajes?${params.toString()}`);
+            const json = await res.json();
+
+            if (!json.success || json.data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">Sin viajes pendientes con este filtro.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            json.data.forEach(v => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(v.ORDEN)}</td>
+                    <td>${formatoFecha(v.FECHA_ENTREGA)}</td>
+                    <td>${escapeHtml(v.CEDIS)}</td>
+                    <td>${escapeHtml(v.EMPLEADO || '—')}</td>
+                    <td class="text-right">${formatMoney(v.GASTOS)}</td>
+                    <td class="text-center">
+                        <button class="ghost" onclick="abrirDesdeViaje(${v.ID_PURCHASE_ORDER}, ${v.ID_EMPLOYEE || 'null'})">➕</button>
+                    </td>`;
+                tbody.appendChild(tr);
+            });
+        } catch (error) {
+            console.error('Error al buscar viajes:', error);
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center" style="color:var(--bad);">Error al conectar.</td></tr>';
+        }
+    }
+
+    async function abrirDesdeViaje(idViaje, idEmpleado) {
+        try {
+            const res = await fetch('/api/comprobacion-gastos', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    idPurchaseOrder: idViaje,
+                    idEmpleado: idEmpleado || null,
+                    usuario: localStorage.getItem('username') || 'Sistema',
+                }),
+            });
+            const json = await res.json();
+            if (!json.success) return showAlert(json.message, 'error');
+
+            showAlert(json.message, json.yaExistia ? 'info' : 'success');
+            modalViajes.hide();
+            cargarLista();
+            abrirComprobacion(json.id_comprobacion);
+        } catch (error) {
+            console.error('Error al abrir la comprobación:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    // ───────────────────────── COMPROBACIÓN ─────────────────────────
+    async function abrirComprobacion(id) {
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/${id}`);
+            const json = await res.json();
+            if (!json.success) return showAlert(json.message, 'error');
+
+            comprobacionActual = json.data;
+            const c = json.data;
+            const abierta = c.ESTATUS === 'ABIERTA';
+
+            document.getElementById('idComprobacion').value = id;
+            document.getElementById('tituloModal').textContent = `Comprobación — Orden ${c.ORDEN}`;
+            document.getElementById('verOrden').value = c.ORDEN;
+            document.getElementById('verEntrega').value = formatoFecha(c.FECHA_ENTREGA);
+            document.getElementById('verGasto').value = formatMoney(c.MONTO_GASTOS);
+            document.getElementById('idEmpleado').value = c.ID_EMPLOYEE || '';
+            document.getElementById('observaciones').value = c.OBSERVACIONES || '';
+
+            document.getElementById('bandaEstatus').innerHTML =
+                `<span class="badge ${abierta ? 'badge-warn' : 'badge-ok'}">${abierta ? 'Abierta' : 'Cerrada'}</span>`;
+
+            // El monto se congeló al abrir; si el viaje cambió después, se avisa.
+            const desfase = Math.abs(Number(c.GASTOS_ACTUALES_DEL_VIAJE) - Number(c.MONTO_GASTOS)) > 0.005;
+            const aviso = document.getElementById('avisoDesfase');
+            aviso.hidden = !desfase;
+            if (desfase) {
+                aviso.innerHTML = `<span style="color:var(--amber);">⚠ El gasto del viaje cambió a ${formatMoney(c.GASTOS_ACTUALES_DEL_VIAJE)} después de abrir esta comprobación, que quedó congelada en ${formatMoney(c.MONTO_GASTOS)}.</span>`;
+            }
+
+            pintarRubros(c, abierta);
+            pintarDetalle(c, abierta);
+            pintarTotales(c.totales);
+            pintarAccionesEstatus(c, abierta);
+
+            document.getElementById('dFecha').value = new Date().toISOString().split('T')[0];
+            modalComprobacion.show();
+        } catch (error) {
+            console.error('Error al abrir la comprobación:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    function pintarRubros(c, abierta) {
+        const cont = document.getElementById('contenedorRubros');
+        cont.innerHTML = '';
+
+        RUBROS.forEach(def => {
+            const r = (c.rubros || []).find(x => x.RUBRO === def.clave) || {};
+            const opcionesEmp = empleados.map(e =>
+                `<option value="${e.ID_EMPLOYEE}" ${String(e.ID_EMPLOYEE) === String(r.ID_EMPLOYEE || '') ? 'selected' : ''}>${escapeHtml(e.NOMBRE)}</option>`
+            ).join('');
+
+            const div = document.createElement('div');
+            div.className = 'rubro-card';
+            div.innerHTML = `
+                <h4 style="color:${def.comprobable ? 'var(--amber)' : 'var(--ink-dim)'};">
+                    ${def.etiqueta}
+                    ${def.comprobable
+                        ? '<span class="badge badge-warn" style="margin-left:8px;">se comprueba</span>'
+                        : '<span class="badge badge-muted" style="margin-left:8px;">no se comprueba</span>'}
+                </h4>
+                <div class="grid" style="grid-template-columns:1fr 1fr 1fr 1.4fr auto;gap:12px;align-items:end;">
+                    <div class="field">
+                        <label>Monto</label>
+                        <input type="number" id="m-${def.clave}" min="0" step="0.01" value="${r.MONTO ?? ''}" ${abierta ? '' : 'disabled'}>
+                    </div>
+                    ${def.ligaEmpleado ? `
+                    <div class="field">
+                        <label>Ligada a *</label>
+                        <select id="e-${def.clave}" ${abierta ? '' : 'disabled'}>
+                            <option value="">-- Seleccione --</option>${opcionesEmp}
+                        </select>
+                    </div>` : `
+                    <div class="field">
+                        <label>Referencia</label>
+                        <input type="text" id="ref-${def.clave}" value="${escapeHtml(r.REFERENCIA || '')}" ${abierta ? '' : 'disabled'}>
+                    </div>`}
+                    ${def.deposito ? `
+                    <div class="field">
+                        <label>Fecha de depósito</label>
+                        <input type="date" id="f-${def.clave}" value="${r.FECHA_DEPOSITO ? String(r.FECHA_DEPOSITO).slice(0,10) : ''}" ${abierta ? '' : 'disabled'}>
+                    </div>
+                    <div class="field">
+                        <label>Comprobante del depósito *</label>
+                        <input type="file" id="a-${def.clave}" accept="application/pdf,image/png,image/jpeg" ${abierta ? '' : 'disabled'}>
+                    </div>` : '<div></div><div></div>'}
+                    <button type="button" class="ghost" onclick="guardarRubro('${def.clave}')" ${abierta ? '' : 'disabled'}>💾</button>
+                </div>
+                ${r.FILE_PATH ? `<p class="hint" style="margin:10px 0 0;">Comprobante: <a href="${escapeHtml(r.FILE_PATH)}" target="_blank" rel="noopener">${escapeHtml(r.FILE_NAME || 'ver archivo')}</a></p>` : ''}
+                ${def.ligaEmpleado && r.EMPLEADO ? `<p class="hint" style="margin:6px 0 0;">Ligada a: <b>${escapeHtml(r.EMPLEADO)}</b></p>` : ''}`;
+            cont.appendChild(div);
+        });
+    }
+
+    function pintarTotales(t) {
+        document.getElementById('tAsignado').textContent = formatMoney(t.asignado);
+        document.getElementById('tPorAsignar').textContent = formatMoney(t.porAsignar);
+        document.getElementById('tAComprobar').textContent = formatMoney(t.aComprobar);
+        document.getElementById('tPendiente').textContent = formatMoney(Math.max(t.pendienteComprobar, 0));
+        document.getElementById('totalDetalle').textContent = formatMoney(t.comprobado);
+
+        const aviso = document.getElementById('avisoComprobacion');
+        if (t.aComprobar <= 0) {
+            aviso.innerHTML = '<span style="color:var(--amber);">Primero reparte el gasto: todavía no hay nada en tarjeta personal ni en efectivo, así que no hay qué comprobar.</span>';
+        } else if (t.cubierto) {
+            aviso.innerHTML = `<span style="color:var(--ok);">Cubierto: se comprobaron los ${formatMoney(t.aComprobar)} completos.</span>`;
+        } else {
+            aviso.innerHTML = `Se comprueban <b>${formatMoney(t.aComprobar)}</b> (tarjeta personal + efectivo). Puede ir en varias exhibiciones; faltan <b style="color:var(--bad);">${formatMoney(t.pendienteComprobar)}</b>.`;
+        }
+    }
+
+    function pintarDetalle(c, abierta) {
+        const tbody = document.getElementById('tablaDetalle');
+        const detalle = c.detalle || [];
+
+        ['dFecha', 'dConcepto', 'dMonto', 'dArchivo', 'btnAgregarDetalle']
+            .forEach(id => { document.getElementById(id).disabled = !abierta; });
+
+        if (detalle.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">Sin comprobaciones.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = '';
+        detalle.forEach(d => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${formatoFecha(d.FECHA)}</td>
+                <td>${escapeHtml(d.CONCEPTO)}</td>
+                <td class="text-right">${formatMoney(d.MONTO)}</td>
+                <td>${d.FILE_PATH ? `<a href="${escapeHtml(d.FILE_PATH)}" target="_blank" rel="noopener">${escapeHtml(d.FILE_NAME || 'ver')}</a>` : '—'}</td>
+                <td><span class="badge badge-muted">${escapeHtml(d.USUARIO || 'Sistema')}</span></td>
+                <td class="text-center">
+                    <button class="ghost" title="Eliminar" onclick="eliminarDetalle(${d.ID_DETALLE})" ${abierta ? '' : 'disabled'}>🗑️</button>
+                </td>`;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function pintarAccionesEstatus(c, abierta) {
+        const cont = document.getElementById('accionesEstatus');
+        cont.innerHTML = '';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = abierta ? 'primary' : 'ghost';
+        btn.textContent = abierta ? '🔒 Cerrar comprobación' : '🔓 Reabrir';
+        btn.onclick = () => cambiarEstatus(abierta ? 'CERRADA' : 'ABIERTA');
+        cont.appendChild(btn);
+    }
+
+    // ───────────────────────── ACCIONES ─────────────────────────
+    async function guardarEncabezado() {
+        const id = document.getElementById('idComprobacion').value;
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    idEmpleado: document.getElementById('idEmpleado').value || null,
+                    observaciones: document.getElementById('observaciones').value,
+                }),
+            });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) { cargarLista(); abrirComprobacion(id); }
+        } catch (error) {
+            console.error('Error al guardar:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    async function guardarRubro(clave) {
+        const id = document.getElementById('idComprobacion').value;
+        const def = RUBROS.find(r => r.clave === clave);
+
+        const formData = new FormData();
+        formData.append('rubro', clave);
+        formData.append('monto', document.getElementById(`m-${clave}`).value || 0);
+        if (def.ligaEmpleado) formData.append('idEmpleado', document.getElementById(`e-${clave}`).value || '');
+        else formData.append('referencia', document.getElementById(`ref-${clave}`).value || '');
+        if (def.deposito) {
+            formData.append('fechaDeposito', document.getElementById(`f-${clave}`).value || '');
+            const archivo = document.getElementById(`a-${clave}`).files[0];
+            if (archivo) formData.append('comprobante', archivo);
+        }
+
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/${id}/rubro`, { method: 'POST', body: formData });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) { cargarLista(); abrirComprobacion(id); }
+        } catch (error) {
+            console.error('Error al guardar el rubro:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    async function agregarDetalle() {
+        const id = document.getElementById('idComprobacion').value;
+        const archivo = document.getElementById('dArchivo').files[0];
+        if (!archivo) return showAlert('Adjunta el comprobante.', 'info');
+
+        const formData = new FormData();
+        formData.append('fecha', document.getElementById('dFecha').value);
+        formData.append('concepto', document.getElementById('dConcepto').value);
+        formData.append('monto', document.getElementById('dMonto').value);
+        formData.append('comprobante', archivo);
+        formData.append('usuario', localStorage.getItem('username') || 'Sistema');
+
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/${id}/detalle`, { method: 'POST', body: formData });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) {
+                ['dConcepto', 'dMonto'].forEach(x => { document.getElementById(x).value = ''; });
+                document.getElementById('dArchivo').value = '';
+                cargarLista();
+                abrirComprobacion(id);
+            }
+        } catch (error) {
+            console.error('Error al agregar la comprobación:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    async function eliminarDetalle(idDetalle) {
+        const ok = await showConfirm('¿Eliminar este renglón de comprobación?', { type: 'danger', title: 'Eliminar' });
+        if (!ok) return;
+        const id = document.getElementById('idComprobacion').value;
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/detalle/${idDetalle}`, { method: 'DELETE' });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) { cargarLista(); abrirComprobacion(id); }
+        } catch (error) {
+            console.error('Error al eliminar:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    async function cambiarEstatus(nuevo) {
+        const id = document.getElementById('idComprobacion').value;
+        const ok = await showConfirm(
+            nuevo === 'CERRADA'
+                ? '¿Cerrar esta comprobación? Ya no se podrá editar hasta reabrirla.'
+                : '¿Reabrir esta comprobación?',
+            { type: nuevo === 'CERRADA' ? 'success' : 'danger', title: nuevo === 'CERRADA' ? 'Cerrar' : 'Reabrir' }
+        );
+        if (!ok) return;
+
+        try {
+            const res = await fetch(`/api/comprobacion-gastos/${id}/estatus`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ estatus: nuevo }),
+            });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) { cargarLista(); abrirComprobacion(id); }
+        } catch (error) {
+            console.error('Error al cambiar el estatus:', error);
+            showAlert('Error de conexión.', 'error');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        modalViajes = new bootstrap.Modal(document.getElementById('modalViajes'));
+        modalComprobacion = new bootstrap.Modal(document.getElementById('modalComprobacion'));
+
+        try {
+            const res = await fetch('/api/comprobacion-gastos/empleados');
+            const json = await res.json();
+            if (json.success) {
+                empleados = json.data;
+                const sel = document.getElementById('idEmpleado');
+                empleados.forEach(e => sel.appendChild(new Option(e.NOMBRE, e.ID_EMPLOYEE)));
+            }
+        } catch (error) {
+            console.error('Error al cargar empleados:', error);
+        }
+
+        document.getElementById('filtroOrden').addEventListener('keydown', ev => {
+            if (ev.key === 'Enter') cargarLista();
+        });
+        cargarLista();
+    });
+</script>
+
+</body>
+</html>

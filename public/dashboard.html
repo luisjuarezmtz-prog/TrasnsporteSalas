@@ -28,6 +28,13 @@
             </div>
         </div>
 
+        <div id="grupo-comprobacion">
+            <button class="dropdown-btn">🧾 Comprobación de Gastos</button>
+            <div class="dropdown-container">
+                <button class="tab-btn" id="sub-comprobaciongastos" onclick="window.location.href='comprobaciongastos.html'">🧾 Comprobación de Gastos</button>
+            </div>
+        </div>
+
         <div id="grupo-tarimas">
             <button class="dropdown-btn">🪵 Control de Tarimas</button>
             <div class="dropdown-container">
@@ -244,7 +251,7 @@
 
                     // Todos los grupos del sidebar que están sujetos a permisos
                     // (deben coincidir con MODULE_KEY en c_system_modules).
-                    const grupos = ['grupo-inicio', 'grupo-viajes', 'grupo-tarimas', 'grupo-empleados', 'grupo-personal-externo', 'grupo-nomina', 'grupo-cxc', 'grupo-cajas', 'grupo-reportes', 'grupo-admin'];
+                    const grupos = ['grupo-inicio', 'grupo-viajes', 'grupo-comprobacion', 'grupo-tarimas', 'grupo-empleados', 'grupo-personal-externo', 'grupo-nomina', 'grupo-cxc', 'grupo-cajas', 'grupo-reportes', 'grupo-admin'];
 
                     grupos.forEach(idGrupo => {
                         const el = document.getElementById(idGrupo);
