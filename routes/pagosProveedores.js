@@ -19,18 +19,12 @@ const fs = require('fs');
 const path = require('path');
 const { dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Archivos ───────────────────────────────────────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'pagosproveedores');
 const TOPE_MB = 10;
-
-// La carpeta se asegura en CADA subida y no solo al arrancar: si alguien
-// la borra, o si un despliegue deja el volumen de uploads vacío, multer
-// falla con ENOENT y el usuario solo ve "Error de conexión".
-function asegurarCarpeta() {
-  if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
-}
-asegurarCarpeta();
+if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const TIPOS_OK = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
 const EXTENSIONES_OK = ['.pdf', '.jpg', '.jpeg', '.png'];
@@ -47,10 +41,7 @@ function esAceptado(file) {
 function almacen(prefijo) {
   return multer({
     storage: multer.diskStorage({
-      destination: (_req, _file, cb) => {
-        try { asegurarCarpeta(); cb(null, DOCS_DIR); }
-        catch (err) { cb(err); }
-      },
+      destination: carpetaSegura(DOCS_DIR),
       filename: (req, file, cb) => {
         const ext = path.extname(file.originalname);
         cb(null, `${prefijo}-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -61,24 +52,8 @@ function almacen(prefijo) {
   });
 }
 
-// Sin esto, cualquier falla de multer (archivo muy grande, formato no
-// permitido, disco) sale como la página de error HTML de Express; el
-// front intenta leerla como JSON, truena y acaba diciendo "Error de
-// conexión", que no le dice nada a quien está subiendo el archivo.
-function conAvisoDeError(middleware) {
-  return (req, res, next) => middleware(req, res, (err) => {
-    if (!err) return next();
-
-    console.error('Error al recibir el archivo:', err.message);
-    const mensaje = err.code === 'LIMIT_FILE_SIZE'
-      ? `El archivo pesa más de ${TOPE_MB} MB.`
-      : (err.message || 'No se pudo recibir el archivo.');
-    res.status(400).json({ success: false, message: mensaje });
-  });
-}
-
-const subirOrdenCompra = conAvisoDeError(almacen('oc').single('documento'));
-const subirComprobante = conAvisoDeError(almacen('pago').single('comprobante'));
+const subirOrdenCompra = recibirArchivo(almacen('oc').single('documento'), TOPE_MB);
+const subirComprobante = recibirArchivo(almacen('pago').single('comprobante'), TOPE_MB);
 
 // Un pago ya hecho no puede regresar a solicitado, y no hay forma de
 // llegar a PAGADA sin pasar por AUTORIZADA.
@@ -97,6 +72,19 @@ const ETIQUETA = {
   RECHAZADA: 'rechazada',
   CANCELADA: 'cancelada',
 };
+
+// El IVA se calcula SIEMPRE aquí y nunca se toma de lo que mande la
+// pantalla: si no, cualquiera podría pedir la autorización de un total
+// que no corresponde al subtotal capturado.
+//
+// Las tasas son las que hay en México hoy: 16% general, 8% de la franja
+// fronteriza y 0% para lo exento.
+const TASAS_IVA = [16, 8, 0];
+
+function calcularImpuestos(subtotal, tasa) {
+  const iva = Math.round(subtotal * tasa) / 100;
+  return { subtotal, tasa, iva, total: Math.round((subtotal + iva) * 100) / 100 };
+}
 
 const SELECT_BASE = `
   SELECT p.*, pr.NOMBRE_EMPRESARIAL, pr.NOMBRE_PROVEEDOR, pr.RFC, pr.DIAS_CREDITO
@@ -184,9 +172,10 @@ router.get('/pagos-proveedores', async (req, res) => {
 
     // Los totales se sacan de lo filtrado para que cuadren con lo que se
     // está viendo en pantalla.
+    // Se suma el TOTAL, que es lo que de verdad sale de la cuenta.
     const suma = (estatus) => filas
       .filter(f => f.ESTATUS === estatus)
-      .reduce((acc, f) => acc + Number(f.MONTO), 0);
+      .reduce((acc, f) => acc + Number(f.TOTAL), 0);
 
     res.json({
       success: true,
@@ -203,21 +192,32 @@ router.get('/pagos-proveedores', async (req, res) => {
   }
 });
 
+// Lo que comparten el alta y la edición.
+function leerCaptura(body) {
+  const subtotal = Number(body.subtotal);
+  const tasa = body.tasaIva === undefined || body.tasaIva === '' ? 16 : Number(body.tasaIva);
+  const descripcion = String(body.descripcion || '').trim();
+
+  if (!(subtotal > 0)) return { error: 'El subtotal tiene que ser mayor a cero.' };
+  if (!TASAS_IVA.includes(tasa)) return { error: 'La tasa de IVA no es válida.' };
+  if (!descripcion) return { error: 'Captura la descripción del pago.' };
+
+  return {
+    ...calcularImpuestos(Math.round(subtotal * 100) / 100, tasa),
+    descripcion: descripcion.slice(0, 255),
+    numeroOc: String(body.numeroOc || '').trim().slice(0, 50) || null,
+  };
+}
+
 // ── ALTA DE LA SOLICITUD ───────────────────────────────────────────────
 router.post('/pagos-proveedores', async (req, res) => {
-  const monto = Number(req.body.monto);
-  const descripcion = String(req.body.descripcion || '').trim();
   const idProveedor = req.body.idProveedor;
-
   if (!idProveedor) {
     return res.status(400).json({ success: false, message: 'Elige el proveedor.' });
   }
-  if (!(monto > 0)) {
-    return res.status(400).json({ success: false, message: 'El monto tiene que ser mayor a cero.' });
-  }
-  if (!descripcion) {
-    return res.status(400).json({ success: false, message: 'Captura la descripción del pago.' });
-  }
+
+  const captura = leerCaptura(req.body);
+  if (captura.error) return res.status(400).json({ success: false, message: captura.error });
 
   try {
     const [[proveedor]] = await dbPromesa.query(
@@ -240,14 +240,17 @@ router.post('/pagos-proveedores', async (req, res) => {
 
     const [resultado] = await dbPromesa.query(
       `INSERT INTO pagos_proveedores
-         (FOLIO, ID_PROVEEDOR, MONTO, DESCRIPCION, NUMERO_OC, SOLICITADA_POR)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+         (FOLIO, ID_PROVEEDOR, SUBTOTAL, TASA_IVA, IVA, TOTAL, DESCRIPCION, NUMERO_OC, SOLICITADA_POR)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         folio,
         idProveedor,
-        monto,
-        descripcion.slice(0, 255),
-        (req.body.numeroOc || '').trim().slice(0, 50) || null,
+        captura.subtotal,
+        captura.tasa,
+        captura.iva,
+        captura.total,
+        captura.descripcion,
+        captura.numeroOc,
         (req.body.usuario || 'Sistema').slice(0, 30),
       ]
     );
@@ -266,15 +269,8 @@ router.post('/pagos-proveedores', async (req, res) => {
 
 // ── EDICIÓN (solo mientras nadie la ha autorizado) ─────────────────────
 router.put('/pagos-proveedores/:id', async (req, res) => {
-  const monto = Number(req.body.monto);
-  const descripcion = String(req.body.descripcion || '').trim();
-
-  if (!(monto > 0)) {
-    return res.status(400).json({ success: false, message: 'El monto tiene que ser mayor a cero.' });
-  }
-  if (!descripcion) {
-    return res.status(400).json({ success: false, message: 'Captura la descripción del pago.' });
-  }
+  const captura = leerCaptura(req.body);
+  if (captura.error) return res.status(400).json({ success: false, message: captura.error });
 
   try {
     const [[pago]] = await dbPromesa.query(
@@ -291,13 +287,17 @@ router.put('/pagos-proveedores/:id', async (req, res) => {
 
     await dbPromesa.query(
       `UPDATE pagos_proveedores
-          SET ID_PROVEEDOR = ?, MONTO = ?, DESCRIPCION = ?, NUMERO_OC = ?
+          SET ID_PROVEEDOR = ?, SUBTOTAL = ?, TASA_IVA = ?, IVA = ?, TOTAL = ?,
+              DESCRIPCION = ?, NUMERO_OC = ?
         WHERE ID_PAGO = ?`,
       [
         req.body.idProveedor,
-        monto,
-        descripcion.slice(0, 255),
-        (req.body.numeroOc || '').trim().slice(0, 50) || null,
+        captura.subtotal,
+        captura.tasa,
+        captura.iva,
+        captura.total,
+        captura.descripcion,
+        captura.numeroOc,
         req.params.id,
       ]
     );

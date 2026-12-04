@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Comprobantes ───────────────────────────────────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'mantenimientos');
@@ -24,7 +25,7 @@ if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const uploadDocumento = multer({
   storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+    destination: carpetaSegura(DOCS_DIR),
     filename: (req, file, cb) => {
       const ext = path.extname(file.originalname);
       cb(null, `mant-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -507,7 +508,7 @@ router.get('/mantenimientos/:id', async (req, res) => {
 });
 
 // --- COMPROBANTES ---
-router.post('/mantenimientos/:id/documentos', uploadDocumento.single('documento'), async (req, res) => {
+router.post('/mantenimientos/:id/documentos', recibirArchivo(uploadDocumento.single('documento'), 10), async (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, message: 'No se recibió ningún archivo.' });
 
   const tipoDocumento = TIPOS_DOCUMENTO.includes(req.body.tipoDocumento)

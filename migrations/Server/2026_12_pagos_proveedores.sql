@@ -23,7 +23,13 @@
 -- 3. No se puede autorizar un pago sin la orden de compra anexa. Esa es
 --    la razón de ser del anexo: quien autoriza tiene que poder verla.
 --
--- 4. Ciclo de vida, con un paso por persona distinta:
+-- 4. EL MONTO QUE SE CAPTURA ES EL SUBTOTAL. El IVA y el total los
+--    calcula el servidor y se GUARDAN los tres. No se recalculan al
+--    vuelo a partir de una tasa global: si mañana cambia la tasa, los
+--    pagos viejos tienen que seguir diciendo lo que de verdad se pagó.
+--    Por eso TASA_IVA viaja en el renglón.
+--
+-- 5. Ciclo de vida, con un paso por persona distinta:
 --
 --       SOLICITADA ──> AUTORIZADA ──> PAGADA
 --            │              │
@@ -34,15 +40,15 @@
 --    puede regresar a solicitado ni saltarse la autorización; eso se
 --    cuida en routes/pagosProveedores.js con una tabla de transiciones.
 --
--- 5. Quién autoriza se controla con el permiso del submódulo
+-- 6. Quién autoriza se controla con el permiso del submódulo
 --    'autorizarpagos' en Usuarios y Roles, que es una pantalla aparte:
 --    si un rol no lo ve, no puede autorizar aunque sí pueda solicitar.
 --    Es el mismo arreglo que ya usa Nómina (generar / autorizar).
 --
--- 6. Los dos submódulos cuelgan de Cuentas por Cobrar porque ahí vive
---    el catálogo de Proveedores. Si más adelante se quiere un grupo
---    propio de Cuentas por Pagar, basta mover las dos filas de
---    c_system_submodules a otro ID_MODULE.
+-- 7. Los dos submódulos cuelgan de Cuentas por Pagar, junto con el
+--    catálogo de Proveedores. Ese módulo lo crea
+--    2026_12_cuentas_por_pagar.sql, y los dos archivos pueden correr en
+--    cualquier orden.
 --
 -- Es seguro volver a correrlo.
 -- =====================================================================
@@ -51,7 +57,10 @@ CREATE TABLE IF NOT EXISTS pagos_proveedores (
   ID_PAGO                  INT AUTO_INCREMENT PRIMARY KEY,
   FOLIO                    VARCHAR(20) NOT NULL,
   ID_PROVEEDOR             INT NOT NULL,
-  MONTO                    DECIMAL(12,2) NOT NULL,
+  SUBTOTAL                 DECIMAL(12,2) NOT NULL,
+  TASA_IVA                 DECIMAL(5,2) NOT NULL DEFAULT 16.00,
+  IVA                      DECIMAL(12,2) NOT NULL DEFAULT 0,
+  TOTAL                    DECIMAL(12,2) NOT NULL DEFAULT 0,
   DESCRIPCION              VARCHAR(255) NOT NULL,
 
   -- Anexo de la orden de compra
@@ -84,16 +93,57 @@ CREATE TABLE IF NOT EXISTS pagos_proveedores (
   FOREIGN KEY (ID_PROVEEDOR) REFERENCES proveedores(ID_PROVEEDOR)
 );
 
+-- Si la tabla ya existía con MONTO (versión anterior de este mismo
+-- archivo), se pasa a SUBTOTAL + IVA sin perder lo capturado. Los
+-- renglones viejos se recalculan al 16%, que es lo que se venía
+-- suponiendo cuando solo había un monto.
+SET @hay_monto := (SELECT COUNT(*) FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'pagos_proveedores' AND COLUMN_NAME = 'MONTO');
+
+SET @sql := IF(@hay_monto > 0,
+  'ALTER TABLE pagos_proveedores CHANGE MONTO SUBTOTAL DECIMAL(12,2) NOT NULL',
+  'SELECT 1');
+PREPARE st FROM @sql;
+EXECUTE st;
+DEALLOCATE PREPARE st;
+
+SET @falta_tasa := (SELECT COUNT(*) = 0 FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE()
+                       AND TABLE_NAME = 'pagos_proveedores' AND COLUMN_NAME = 'TASA_IVA');
+
+SET @sql := IF(@falta_tasa,
+  'ALTER TABLE pagos_proveedores
+     ADD COLUMN TASA_IVA DECIMAL(5,2) NOT NULL DEFAULT 16.00 AFTER SUBTOTAL,
+     ADD COLUMN IVA      DECIMAL(12,2) NOT NULL DEFAULT 0    AFTER TASA_IVA,
+     ADD COLUMN TOTAL    DECIMAL(12,2) NOT NULL DEFAULT 0    AFTER IVA',
+  'SELECT 1');
+PREPARE st FROM @sql;
+EXECUTE st;
+DEALLOCATE PREPARE st;
+
+UPDATE pagos_proveedores
+   SET IVA = ROUND(SUBTOTAL * TASA_IVA / 100, 2),
+       TOTAL = SUBTOTAL + ROUND(SUBTOTAL * TASA_IVA / 100, 2)
+ WHERE TOTAL = 0;
+
 -- Submódulos ------------------------------------------------------------
--- Van después de Proveedores (ORDEN 30), que es el catálogo del que se
--- alimentan.
-INSERT IGNORE INTO c_system_submodules (ID_MODULE, SUBMODULE_KEY, SUBMODULE_LABEL, ORDEN)
-SELECT ID_MODULE, 'pagosproveedores', 'Pago a Proveedores', 40
-  FROM c_system_modules WHERE MODULE_KEY = 'grupo-cxc';
+-- Su lugar es Cuentas por Pagar. Si ese módulo todavía no existe (porque
+-- 2026_12_cuentas_por_pagar.sql no ha corrido), entran provisionalmente
+-- en Cuentas por Cobrar, que es donde vive el catálogo de Proveedores;
+-- esa otra migración los reacomoda después. Así los dos archivos pueden
+-- correr en cualquier orden.
+SET @grupo := IFNULL(
+  (SELECT MODULE_KEY FROM c_system_modules WHERE MODULE_KEY = 'grupo-cxp'),
+  'grupo-cxc');
 
 INSERT IGNORE INTO c_system_submodules (ID_MODULE, SUBMODULE_KEY, SUBMODULE_LABEL, ORDEN)
-SELECT ID_MODULE, 'autorizarpagos', 'Autorización de Pagos', 50
-  FROM c_system_modules WHERE MODULE_KEY = 'grupo-cxc';
+SELECT ID_MODULE, 'pagosproveedores', 'Pago a Proveedores', 20
+  FROM c_system_modules WHERE MODULE_KEY = @grupo;
+
+INSERT IGNORE INTO c_system_submodules (ID_MODULE, SUBMODULE_KEY, SUBMODULE_LABEL, ORDEN)
+SELECT ID_MODULE, 'autorizarpagos', 'Autorización de Pagos', 30
+  FROM c_system_modules WHERE MODULE_KEY = @grupo;
 
 -- Los roles que ya ven Cuentas por Cobrar heredan los dos submódulos.
 -- Si la autorización debe quedar en menos manos, se quita 'autorizarpagos'

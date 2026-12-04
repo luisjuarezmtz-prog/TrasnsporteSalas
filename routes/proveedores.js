@@ -14,13 +14,14 @@ const fs = require('fs');
 const path = require('path');
 const { db, dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Subida de documentos del proveedor ─────────────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'proveedores', 'documentos');
 if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const storageDocumento = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+  destination: carpetaSegura(DOCS_DIR),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname);
     cb(null, `doc-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -326,7 +327,7 @@ router.get('/proveedores/:id/documentos', async (req, res) => {
   }
 });
 
-router.post('/proveedores/:id/documentos', uploadDocumento.single('documento'), async (req, res) => {
+router.post('/proveedores/:id/documentos', recibirArchivo(uploadDocumento.single('documento'), 10), async (req, res) => {
   const { id } = req.params;
   const idTipo = req.body.id_document_type;
 

@@ -80,6 +80,12 @@
             <div class="dropdown-container">
                 <button class="tab-btn" id="sub-cxcmovimientos" onclick="window.location.href='cxcmovimientos.html'">🚚 Movimiento de Viajes</button>
                 <button class="tab-btn" id="sub-cxcfacturas" onclick="window.location.href='cxcfacturas.html'">🧾 Factura CXC</button>
+            </div>
+        </div>
+
+        <div id="grupo-cxp">
+            <button class="dropdown-btn">💸 Cuentas por Pagar</button>
+            <div class="dropdown-container">
                 <button class="tab-btn" id="sub-proveedores" onclick="window.location.href='proveedores.html'">🏢 Proveedores</button>
                 <button class="tab-btn" id="sub-pagosproveedores" onclick="window.location.href='pagosproveedores.html'">💸 Pago a Proveedores</button>
                 <button class="tab-btn" id="sub-autorizarpagos" onclick="window.location.href='autorizarpagos.html'">✅ Autorización de Pagos</button>
@@ -254,7 +260,7 @@
 
                     // Todos los grupos del sidebar que están sujetos a permisos
                     // (deben coincidir con MODULE_KEY en c_system_modules).
-                    const grupos = ['grupo-inicio', 'grupo-viajes', 'grupo-comprobacion', 'grupo-tarimas', 'grupo-empleados', 'grupo-personal-externo', 'grupo-nomina', 'grupo-cxc', 'grupo-cajas', 'grupo-reportes', 'grupo-admin'];
+                    const grupos = ['grupo-inicio', 'grupo-viajes', 'grupo-comprobacion', 'grupo-tarimas', 'grupo-empleados', 'grupo-personal-externo', 'grupo-nomina', 'grupo-cxc', 'grupo-cxp', 'grupo-cajas', 'grupo-reportes', 'grupo-admin'];
 
                     grupos.forEach(idGrupo => {
                         const el = document.getElementById(idGrupo);

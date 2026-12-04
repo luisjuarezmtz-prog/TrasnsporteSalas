@@ -17,6 +17,7 @@ const path = require('path');
 const { dbPromesa } = require('../config/db');
 const { calcularPlanPagos } = require('../utils/amortizacionSeguro');
 const { UPLOADS_DIR } = require('./checks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Póliza digitalizada y sus anexos ───────────────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'seguros');
@@ -24,7 +25,7 @@ if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const uploadDocumento = multer({
   storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+    destination: carpetaSegura(DOCS_DIR),
     filename: (req, file, cb) => {
       const ext = path.extname(file.originalname);
       cb(null, `poliza-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -328,7 +329,7 @@ router.put('/trailer-seguros/:id/estatus', async (req, res) => {
 });
 
 // --- PÓLIZA DIGITALIZADA Y ANEXOS ---
-router.post('/trailer-seguros/:id/documentos', uploadDocumento.single('documento'), async (req, res) => {
+router.post('/trailer-seguros/:id/documentos', recibirArchivo(uploadDocumento.single('documento'), 10), async (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, message: 'No se recibió ningún archivo.' });
 
   try {

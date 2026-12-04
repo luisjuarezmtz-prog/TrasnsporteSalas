@@ -16,13 +16,14 @@ const fs = require('fs');
 const path = require('path');
 const { dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Subida de documentos del tráiler ───────────────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'trailers', 'documentos');
 if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const storageDocumento = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+  destination: carpetaSegura(DOCS_DIR),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname);
     cb(null, `trailer-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -216,7 +217,7 @@ router.get('/trailers/:id/documentos', async (req, res) => {
   }
 });
 
-router.post('/trailers/:id/documentos', uploadDocumento.single('documento'), async (req, res) => {
+router.post('/trailers/:id/documentos', recibirArchivo(uploadDocumento.single('documento'), 10), async (req, res) => {
   const idTipo = req.body.id_document_type;
 
   if (!req.file) return res.status(400).json({ success: false, message: 'No se recibió ningún archivo.' });

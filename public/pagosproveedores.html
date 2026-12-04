@@ -107,14 +107,30 @@
                 <div id="bandaEstatus" class="hint" style="margin:0 0 14px;"></div>
 
                 <h6 class="seccion">Datos de la solicitud</h6>
-                <div class="grid grid-2" style="margin-bottom:10px;">
+                <div class="field" style="margin-bottom:10px;">
+                    <label>Proveedor *</label>
+                    <select id="fProveedor" onchange="pintarCuentas()"><option value="">Elige el proveedor</option></select>
+                </div>
+                <div class="grid grid-4" style="margin-bottom:10px;">
                     <div class="field">
-                        <label>Proveedor *</label>
-                        <select id="fProveedor" onchange="pintarCuentas()"><option value="">Elige el proveedor</option></select>
+                        <label>Subtotal *</label>
+                        <input type="number" id="fSubtotal" step="0.01" min="0" placeholder="0.00" oninput="calcularImpuestos()">
                     </div>
                     <div class="field">
-                        <label>Monto *</label>
-                        <input type="number" id="fMonto" step="0.01" min="0" placeholder="0.00">
+                        <label>IVA</label>
+                        <select id="fTasaIva" onchange="calcularImpuestos()">
+                            <option value="16" selected>16%</option>
+                            <option value="8">8% (frontera)</option>
+                            <option value="0">0% (exento)</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Importe del IVA</label>
+                        <input type="text" id="fIva" disabled>
+                    </div>
+                    <div class="field">
+                        <label>Total a pagar</label>
+                        <input type="text" id="fTotal" disabled style="font-weight:700;">
                     </div>
                 </div>
                 <div class="field" style="margin-bottom:10px;">
@@ -186,9 +202,21 @@
         CANCELADA:  ['badge-muted', 'Cancelada'],
     };
 
+    const CAMPOS = ['fProveedor', 'fSubtotal', 'fTasaIva', 'fDescripcion', 'fNumeroOc'];
+
     let modalPago;
     let proveedores = [];
     let pagoActual = null;
+
+    // Solo para que se vea al capturar: el que vale es el que calcula el
+    // servidor, que es el que se guarda.
+    function calcularImpuestos() {
+        const subtotal = Number(document.getElementById('fSubtotal').value) || 0;
+        const tasa = Number(document.getElementById('fTasaIva').value) || 0;
+        const iva = Math.round(subtotal * tasa) / 100;
+        document.getElementById('fIva').value = formatMoney(iva);
+        document.getElementById('fTotal').value = formatMoney(subtotal + iva);
+    }
 
     // ───────────────────────── CATÁLOGO ─────────────────────────
     async function cargarProveedores() {
@@ -245,7 +273,9 @@
                     <td>${formatoFecha(p.FECHA_SOLICITUD)}<span class="hint" style="display:block;">${escapeHtml(p.SOLICITADA_POR || '—')}</span></td>
                     <td>${escapeHtml(p.NOMBRE_EMPRESARIAL)}</td>
                     <td>${escapeHtml(p.DESCRIPCION)}</td>
-                    <td class="text-right" style="font-weight:700;">${formatMoney(p.MONTO)}</td>
+                    <td class="text-right" style="font-weight:700;">${formatMoney(p.TOTAL)}
+                        <span class="hint" style="display:block;font-weight:400;">
+                            Subtotal ${formatMoney(p.SUBTOTAL)} + IVA ${Number(p.TASA_IVA)}%</span></td>
                     <td>${p.OC_FILE_PATH
                         ? `<a class="link-ver" href="/${escapeHtml(p.OC_FILE_PATH)}" target="_blank">${escapeHtml(p.NUMERO_OC || 'Ver OC')}</a>`
                         : '<span class="hint" style="color:var(--bad);">Sin anexar</span>'}</td>
@@ -280,11 +310,10 @@
         document.getElementById('tituloModal').textContent = 'Nueva solicitud de pago';
         document.getElementById('bandaEstatus').innerHTML =
             '<span class="hint">Se registra como <b>solicitada</b>. Falta anexar la orden de compra y que la autoricen.</span>';
-        ['fProveedor', 'fMonto', 'fDescripcion', 'fNumeroOc'].forEach(id => document.getElementById(id).value = '');
-        document.getElementById('fProveedor').disabled = false;
-        document.getElementById('fMonto').disabled = false;
-        document.getElementById('fDescripcion').disabled = false;
-        document.getElementById('fNumeroOc').disabled = false;
+        ['fProveedor', 'fSubtotal', 'fDescripcion', 'fNumeroOc'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('fTasaIva').value = '16';
+        calcularImpuestos();
+        CAMPOS.forEach(id => document.getElementById(id).disabled = false);
         document.getElementById('btnGuardar').hidden = false;
         document.getElementById('cajaCuentas').hidden = true;
         document.getElementById('zonaOc').innerHTML =
@@ -312,12 +341,13 @@
             document.getElementById('bandaEstatus').innerHTML = `<span class="badge ${clase}">${texto}</span>`;
 
             document.getElementById('fProveedor').value = p.ID_PROVEEDOR;
-            document.getElementById('fMonto').value = Number(p.MONTO).toFixed(2);
+            document.getElementById('fSubtotal').value = Number(p.SUBTOTAL).toFixed(2);
+            document.getElementById('fTasaIva').value = String(Number(p.TASA_IVA));
             document.getElementById('fDescripcion').value = p.DESCRIPCION;
             document.getElementById('fNumeroOc').value = p.NUMERO_OC || '';
+            calcularImpuestos();
 
-            ['fProveedor', 'fMonto', 'fDescripcion', 'fNumeroOc'].forEach(id =>
-                document.getElementById(id).disabled = !editable);
+            CAMPOS.forEach(id => document.getElementById(id).disabled = !editable);
             document.getElementById('btnGuardar').hidden = !editable;
 
             pintarCuentas();
@@ -417,6 +447,10 @@
         }
 
         zona.innerHTML = `
+            <p class="hint" style="margin:0 0 10px;">
+                A pagar: <b style="color:var(--amber);">${formatMoney(p.TOTAL)}</b>
+                (subtotal ${formatMoney(p.SUBTOTAL)} + IVA ${formatMoney(p.IVA)}).
+            </p>
             <div class="grid grid-2" style="margin-bottom:10px;">
                 <div class="field"><label>Fecha del pago *</label><input type="date" id="pFecha"></div>
                 <div class="field"><label>Referencia *</label><input type="text" id="pReferencia" placeholder="Folio de la transferencia"></div>
@@ -449,7 +483,8 @@
         const id = document.getElementById('idPago').value;
         const cuerpo = {
             idProveedor: document.getElementById('fProveedor').value,
-            monto: document.getElementById('fMonto').value,
+            subtotal: document.getElementById('fSubtotal').value,
+            tasaIva: document.getElementById('fTasaIva').value,
             descripcion: document.getElementById('fDescripcion').value,
             numeroOc: document.getElementById('fNumeroOc').value,
             usuario: usuario(),

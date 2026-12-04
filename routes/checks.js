@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { db, dbPromesa } = require('../config/db');
 const { enviarCheckCaja } = require('../utils/correoChecks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Subida de archivos (Tarjeta de Circulación) ──────────────────────────────
 // En Hostinger (Node.js App Manager) cada "Redesplegar" crea una carpeta de
@@ -21,7 +22,7 @@ const UPLOADS_DIR = process.env.UPLOADS_DIR || path.join(__dirname, '..', 'uploa
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+  destination: carpetaSegura(UPLOADS_DIR),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname);
     const name = `tarjeta-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`;
@@ -101,7 +102,7 @@ const SQL_COLUMNS = `
 const PLACEHOLDERS = SQL_COLUMNS.split(',').map(() => '?').join(',');
 
 // ── POST /api/checks ──────────────────────────────────────────────────────────
-router.post('/checks', upload.single('tarjetaCirculacion'), async (req, res) => {
+router.post('/checks', recibirArchivo(upload.single('tarjetaCirculacion'), 10), async (req, res) => {
   let body;
   try { body = JSON.parse(req.body.payload || '{}'); }
   catch { return res.status(400).json({ error: 'payload no es JSON válido' }); }
@@ -158,7 +159,7 @@ router.post('/checks', upload.single('tarjetaCirculacion'), async (req, res) => 
 });
 
 // ── PUT /api/checks/:id ───────────────────────────────────────────────────────
-router.put('/checks/:id', upload.single('tarjetaCirculacion'), async (req, res) => {
+router.put('/checks/:id', recibirArchivo(upload.single('tarjetaCirculacion'), 10), async (req, res) => {
   const id = req.params.id;
   let body;
   try { body = JSON.parse(req.body.payload || '{}'); }
@@ -287,7 +288,7 @@ const uploadPdfMemoria = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
-router.post('/checks/:id/enviar', uploadPdfMemoria.single('pdf'), async (req, res) => {
+router.post('/checks/:id/enviar', recibirArchivo(uploadPdfMemoria.single('pdf'), 15), async (req, res) => {
   try {
     const resultado = await enviarCheckCaja(req.params.id, req.file ? req.file.buffer : null);
     res.json({

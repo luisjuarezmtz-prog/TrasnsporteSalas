@@ -193,7 +193,9 @@
                     <td>${escapeHtml(p.NOMBRE_EMPRESARIAL)}<span class="hint" style="display:block;">${escapeHtml(p.RFC || '')}</span></td>
                     <td>${escapeHtml(p.DESCRIPCION)}${p.COMENTARIO_AUTORIZACION
                         ? `<span class="hint" style="display:block;">Resolución: ${escapeHtml(p.COMENTARIO_AUTORIZACION)}</span>` : ''}</td>
-                    <td class="text-right" style="font-weight:700;">${formatMoney(p.MONTO)}</td>
+                    <td class="text-right" style="font-weight:700;">${formatMoney(p.TOTAL)}
+                        <span class="hint" style="display:block;font-weight:400;">
+                            Subtotal ${formatMoney(p.SUBTOTAL)} + IVA ${Number(p.TASA_IVA)}%</span></td>
                     <td>${p.OC_FILE_PATH
                         ? `<a class="link-ver" href="/${escapeHtml(p.OC_FILE_PATH)}" target="_blank">📄 ${escapeHtml(p.NUMERO_OC || 'Ver OC')}</a>`
                         : '<span class="hint" style="color:var(--bad);">Sin anexar</span>'}</td>
@@ -226,7 +228,7 @@
                 const filas = json.data.filter(p => p.ESTATUS === estatus);
                 document.getElementById(id).textContent = filas.length;
                 document.getElementById(id + 'Monto').textContent =
-                    formatMoney(filas.reduce((a, p) => a + Number(p.MONTO), 0));
+                    formatMoney(filas.reduce((a, p) => a + Number(p.TOTAL), 0));
             };
             poner('kpiPendientes', 'SOLICITADA');
             poner('kpiAutorizadas', 'AUTORIZADA');
@@ -241,7 +243,8 @@
         const fila = filas[indice];
         if (!fila) return;
         const p = {
-            folio: fila.FOLIO, proveedor: fila.NOMBRE_EMPRESARIAL, monto: fila.MONTO,
+            folio: fila.FOLIO, proveedor: fila.NOMBRE_EMPRESARIAL,
+            subtotal: fila.SUBTOTAL, tasa: fila.TASA_IVA, iva: fila.IVA, total: fila.TOTAL,
             descripcion: fila.DESCRIPCION, numeroOc: fila.NUMERO_OC, oc: fila.OC_FILE_PATH,
         };
         document.getElementById('idPago').value = fila.ID_PAGO;
@@ -252,7 +255,9 @@
         document.getElementById('tituloResolver').textContent = autoriza ? '✅ Autorizar pago' : '🚫 Rechazar solicitud';
         document.getElementById('resumenPago').innerHTML = `
             <div><b>${escapeHtml(p.folio)}</b> — ${escapeHtml(p.proveedor)}</div>
-            <div>Monto: <b>${formatMoney(p.monto)}</b></div>
+            <div>Subtotal: ${formatMoney(p.subtotal)}</div>
+            <div>IVA (${Number(p.tasa)}%): ${formatMoney(p.iva)}</div>
+            <div>Total a pagar: <b style="color:var(--amber);">${formatMoney(p.total)}</b></div>
             <div>${escapeHtml(p.descripcion)}</div>
             <div>${p.oc
                 ? `<a class="link-ver" href="/${escapeHtml(p.oc)}" target="_blank">📄 Ver orden de compra ${escapeHtml(p.numeroOc || '')}</a>`

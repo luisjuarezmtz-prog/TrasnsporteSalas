@@ -18,6 +18,7 @@ const path = require('path');
 const { dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
 const { enviarAvisoReapertura } = require('../utils/correoReaperturas');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Comprobantes (depósitos y comprobaciones) ──────────────────────────
 const DOCS_DIR = path.join(UPLOADS_DIR, 'comprobacion-gastos');
@@ -25,7 +26,7 @@ if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const uploadComprobante = multer({
   storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+    destination: carpetaSegura(DOCS_DIR),
     filename: (_req, file, cb) => {
       const ext = path.extname(file.originalname);
       cb(null, `comp-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -470,7 +471,7 @@ router.get('/comprobacion-gastos/:id', async (req, res) => {
 // --- GUARDAR / ACTUALIZAR UN RUBRO ---
 // Se recibe el comprobante en el mismo POST porque para los rubros de
 // depósito el monto y su comprobante son el mismo acto.
-router.post('/comprobacion-gastos/:id/rubro', uploadComprobante.single('comprobante'), async (req, res) => {
+router.post('/comprobacion-gastos/:id/rubro', recibirArchivo(uploadComprobante.single('comprobante'), 10), async (req, res) => {
   const rubro = String(req.body.rubro || '').toUpperCase();
   const monto = aNumero(req.body.monto);
 
@@ -554,7 +555,7 @@ router.post('/comprobacion-gastos/:id/rubro', uploadComprobante.single('comproba
 });
 
 // --- AGREGAR UNA COMPROBACIÓN DEL CHOFER ---
-router.post('/comprobacion-gastos/:id/detalle', uploadComprobante.single('comprobante'), async (req, res) => {
+router.post('/comprobacion-gastos/:id/detalle', recibirArchivo(uploadComprobante.single('comprobante'), 10), async (req, res) => {
   const monto = aNumero(req.body.monto);
   const concepto = String(req.body.concepto || '').trim();
 

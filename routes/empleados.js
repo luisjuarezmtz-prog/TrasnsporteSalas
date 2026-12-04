@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { db, dbPromesa } = require('../config/db');
 const { UPLOADS_DIR } = require('./checks');
+const { carpetaSegura, recibirArchivo } = require('../utils/subidaArchivos');
 
 // ── Subida de archivos del empleado (foto de perfil y documentos) ──────────
 const FOTOS_DIR = path.join(UPLOADS_DIR, 'empleados', 'fotos');
@@ -21,7 +22,7 @@ if (!fs.existsSync(FOTOS_DIR)) fs.mkdirSync(FOTOS_DIR, { recursive: true });
 if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
 
 const storageFoto = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, FOTOS_DIR),
+  destination: carpetaSegura(FOTOS_DIR),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname);
     cb(null, `foto-${req.params.id}-${Date.now()}${ext}`);
@@ -37,7 +38,7 @@ const uploadFoto = multer({
 });
 
 const storageDocumento = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, DOCS_DIR),
+  destination: carpetaSegura(DOCS_DIR),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname);
     cb(null, `doc-${req.params.id}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
@@ -322,7 +323,7 @@ router.put('/empleados/:id/cuentas-bancarias', async (req, res) => {
 });
 
 // --- FOTO DE PERFIL DEL EMPLEADO ---
-router.post('/empleados/:id/foto', uploadFoto.single('foto'), async (req, res) => {
+router.post('/empleados/:id/foto', recibirArchivo(uploadFoto.single('foto'), 5), async (req, res) => {
   const { id } = req.params;
   if (!req.file) return res.status(400).json({ success: false, message: 'No se recibió ninguna foto.' });
 
@@ -364,7 +365,7 @@ router.get('/empleados/:id/documentos', async (req, res) => {
   }
 });
 
-router.post('/empleados/:id/documentos', uploadDocumento.single('documento'), async (req, res) => {
+router.post('/empleados/:id/documentos', recibirArchivo(uploadDocumento.single('documento'), 10), async (req, res) => {
   const { id } = req.params;
   const idTipo = req.body.id_document_type;
 
