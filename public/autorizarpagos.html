@@ -76,6 +76,7 @@
                 <th>Solicitud</th>
                 <th>Proveedor</th>
                 <th>Descripción</th>
+                <th>Cuándo se paga</th>
                 <th class="text-right">Monto</th>
                 <th>Orden de compra</th>
                 <th>Estatus</th>
@@ -83,7 +84,7 @@
             </tr>
         </thead>
         <tbody id="tablaCuerpo">
-            <tr><td colspan="8" class="text-center hint">Cargando...</td></tr>
+            <tr><td colspan="9" class="text-center hint">Cargando...</td></tr>
         </tbody>
     </table>
     <p class="hint" id="contador" style="margin-top:10px;"></p>
@@ -145,6 +146,24 @@
     // el objeto en el onclick se rompe con una comilla en la descripcion.
     let filas = [];
 
+    const ETIQUETA_FRECUENCIA = {
+        SEMANAL: 'semanal', QUINCENAL: 'quincenal', MENSUAL: 'mensual',
+        BIMESTRAL: 'bimestral', TRIMESTRAL: 'trimestral', ANUAL: 'anual',
+    };
+
+    // Lo que firma quien autoriza no es el total de una exhibición sino
+    // el compromiso completo, por eso se dice aquí y no solo en el
+    // detalle: autorizar 12 pagos de $11,600 son $139,200.
+    function textoCalendario(p) {
+        if (p.TIPO_PAGO !== 'RECURRENTE') {
+            return `<span class="badge badge-muted">Pago único</span>
+                    <span class="hint" style="display:block;">${formatoFecha(p.FECHA_PROGRAMADA)}</span>`;
+        }
+        return `<span class="badge badge-warn">Recurrente</span>
+                <span class="hint" style="display:block;">${p.NUM_PAGOS} pagos ${escapeHtml(ETIQUETA_FRECUENCIA[p.FRECUENCIA] || '')}</span>
+                <span class="hint" style="display:block;">desde ${formatoFecha(p.FECHA_PROGRAMADA)}</span>`;
+    }
+
     async function cargarProveedores() {
         try {
             const res = await fetch('/api/pagos-proveedores/catalogos');
@@ -160,7 +179,7 @@
 
     async function cargar() {
         const tbody = document.getElementById('tablaCuerpo');
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center hint">Cargando...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">Cargando...</td></tr>';
 
         const params = new URLSearchParams();
         const estatus = document.getElementById('filtroEstatus').value;
@@ -176,7 +195,7 @@
             if (!json.success) return showAlert(json.message, 'error');
 
             if (json.data.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" class="text-center hint">No hay solicitudes con este filtro. 👌</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">No hay solicitudes con este filtro. 👌</td></tr>';
                 document.getElementById('contador').textContent = '';
                 return;
             }
@@ -193,9 +212,13 @@
                     <td>${escapeHtml(p.NOMBRE_EMPRESARIAL)}<span class="hint" style="display:block;">${escapeHtml(p.RFC || '')}</span></td>
                     <td>${escapeHtml(p.DESCRIPCION)}${p.COMENTARIO_AUTORIZACION
                         ? `<span class="hint" style="display:block;">Resolución: ${escapeHtml(p.COMENTARIO_AUTORIZACION)}</span>` : ''}</td>
+                    <td>${textoCalendario(p)}</td>
                     <td class="text-right" style="font-weight:700;">${formatMoney(p.TOTAL)}
                         <span class="hint" style="display:block;font-weight:400;">
-                            Subtotal ${formatMoney(p.SUBTOTAL)} + IVA ${Number(p.TASA_IVA)}%</span></td>
+                            Subtotal ${formatMoney(p.SUBTOTAL)} + IVA ${Number(p.TASA_IVA)}%
+                            ${p.TIPO_PAGO === 'RECURRENTE'
+                                ? `<br><b style="color:var(--bad);">× ${p.NUM_PAGOS} = ${formatMoney(Number(p.TOTAL) * Number(p.NUM_PAGOS))}</b>`
+                                : ''}</span></td>
                     <td>${p.OC_FILE_PATH
                         ? `<a class="link-ver" href="/${escapeHtml(p.OC_FILE_PATH)}" target="_blank">📄 ${escapeHtml(p.NUMERO_OC || 'Ver OC')}</a>`
                         : '<span class="hint" style="color:var(--bad);">Sin anexar</span>'}</td>
@@ -213,7 +236,7 @@
             document.getElementById('contador').textContent = `Mostrando ${json.data.length} solicitud(es)`;
         } catch (error) {
             console.error('Error al cargar solicitudes:', error);
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
         }
     }
 
@@ -227,8 +250,10 @@
             const poner = (id, estatus) => {
                 const filas = json.data.filter(p => p.ESTATUS === estatus);
                 document.getElementById(id).textContent = filas.length;
+                // Un recurrente compromete TOTAL x NUM_PAGOS. Sumar solo
+                // el TOTAL dejaría el tablero corto doce veces.
                 document.getElementById(id + 'Monto').textContent =
-                    formatMoney(filas.reduce((a, p) => a + Number(p.TOTAL), 0));
+                    formatMoney(filas.reduce((a, p) => a + Number(p.TOTAL) * Number(p.NUM_PAGOS || 1), 0));
             };
             poner('kpiPendientes', 'SOLICITADA');
             poner('kpiAutorizadas', 'AUTORIZADA');
@@ -258,6 +283,11 @@
             <div>Subtotal: ${formatMoney(p.subtotal)}</div>
             <div>IVA (${Number(p.tasa)}%): ${formatMoney(p.iva)}</div>
             <div>Total a pagar: <b style="color:var(--amber);">${formatMoney(p.total)}</b></div>
+            ${fila.TIPO_PAGO === 'RECURRENTE'
+                ? `<div style="color:var(--bad);">Recurrente: <b>${fila.NUM_PAGOS} pagos ${escapeHtml(ETIQUETA_FRECUENCIA[fila.FRECUENCIA] || '')}</b>
+                       desde el ${formatoFecha(fila.FECHA_PROGRAMADA)}.
+                       Compromiso total <b>${formatMoney(Number(fila.TOTAL) * Number(fila.NUM_PAGOS))}</b>.</div>`
+                : `<div>Pago único programado el ${formatoFecha(fila.FECHA_PROGRAMADA)}.</div>`}
             <div>${escapeHtml(p.descripcion)}</div>
             <div>${p.oc
                 ? `<a class="link-ver" href="/${escapeHtml(p.oc)}" target="_blank">📄 Ver orden de compra ${escapeHtml(p.numeroOc || '')}</a>`

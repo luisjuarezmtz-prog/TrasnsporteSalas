@@ -60,6 +60,7 @@
             <tr>
                 <th>Folio</th>
                 <th>Origen</th>
+                <th>Programado</th>
                 <th>Beneficiario</th>
                 <th>Concepto</th>
                 <th>Orden de compra</th>
@@ -68,7 +69,7 @@
             </tr>
         </thead>
         <tbody id="cuerpoPagar">
-            <tr><td colspan="7" class="text-center hint">Cargando...</td></tr>
+            <tr><td colspan="8" class="text-center hint">Cargando...</td></tr>
         </tbody>
     </table>
 </div>
@@ -105,8 +106,13 @@
                 <div id="resumenAplicar" class="resumen" style="margin-bottom:14px;"></div>
 
                 <div class="field" style="margin-bottom:10px;">
-                    <label>Cuenta *</label>
+                    <label>Cuenta de la empresa *</label>
                     <select id="aCuenta"><option value="">Elige la cuenta</option></select>
+                </div>
+                <div class="field" id="campoDestino" style="margin-bottom:10px;" hidden>
+                    <label>Cuenta del proveedor (destino) *</label>
+                    <select id="aCuentaDestino"></select>
+                    <span class="hint">A dónde se le deposita. Sale del catálogo de Proveedores.</span>
                 </div>
                 <div class="grid grid-2" style="margin-bottom:10px;">
                     <div class="field"><label>Fecha *</label><input type="date" id="aFecha"></div>
@@ -174,7 +180,7 @@
 
     async function cargarPagar() {
         const tbody = document.getElementById('cuerpoPagar');
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">Cargando...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center hint">Cargando...</td></tr>';
 
         const origen = document.getElementById('filtroOrigen').value;
         try {
@@ -183,20 +189,33 @@
 
             porPagar = json.data;
             document.getElementById('kpiPagar').textContent = formatMoney(json.totales.monto);
-            document.getElementById('kpiPagarNum').textContent = `${json.totales.numero} orden(es)`;
+            // Se avisa de lo vencido y de lo que no se va a poder pagar
+            // antes de que alguien le dé al botón y se lleve el no.
+            const avisos = [`${json.totales.numero} pago(s)`];
+            if (json.totales.vencidas) avisos.push(`${json.totales.vencidas} vencido(s)`);
+            if (json.totales.sinCuenta) avisos.push(`${json.totales.sinCuenta} sin cuenta del proveedor`);
+            document.getElementById('kpiPagarNum').textContent = avisos.join(' · ');
 
             if (porPagar.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="7" class="text-center hint">No hay nada autorizado pendiente de pago. 👌</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center hint">No hay nada autorizado pendiente de pago. 👌</td></tr>';
                 return;
             }
 
             tbody.innerHTML = '';
             porPagar.forEach((p, i) => {
                 const tr = document.createElement('tr');
+                const exhibicion = p.DE_CUANTOS > 1 ? `Pago ${p.NUMERO} de ${p.DE_CUANTOS}` : '';
                 tr.innerHTML = `
-                    <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(p.FOLIO || '—')}</td>
+                    <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(p.FOLIO || '—')}
+                        ${exhibicion ? `<span class="hint" style="display:block;font-weight:400;">${exhibicion}</span>` : ''}</td>
                     <td><span class="badge badge-info">${escapeHtml(p.ORIGEN_TEXTO)}</span></td>
-                    <td>${escapeHtml(p.BENEFICIARIO)}</td>
+                    <td>${formatoFecha(p.FECHA)}
+                        ${p.VENCIDA ? '<span class="badge badge-bad" style="display:block;width:fit-content;margin-top:3px;">Vencido</span>'
+                        : p.POR_VENCER ? '<span class="hint" style="display:block;">Aún no vence</span>' : ''}</td>
+                    <td>${escapeHtml(p.BENEFICIARIO)}
+                        ${p.SIN_CUENTA
+                            ? '<span class="badge badge-bad" style="display:block;width:fit-content;margin-top:3px;">Sin cuenta</span>'
+                            : `<span class="hint" style="display:block;">${p.CUENTAS.length} cuenta(s)</span>`}</td>
                     <td>${escapeHtml(p.DESCRIPCION || '—')}
                         <span class="hint" style="display:block;">Autorizó ${escapeHtml(p.AUTORIZADA_POR || '—')}</span></td>
                     <td>${p.OC_FILE_PATH
@@ -204,13 +223,16 @@
                         : `<span style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(p.NUMERO_OC || '—')}</span>`}</td>
                     <td class="text-right" style="font-weight:700;">${formatMoney(p.MONTO)}</td>
                     <td class="text-center">
-                        <button class="primary" onclick="abrirAplicar('pagar', ${i})">💵 Pagar</button>
+                        ${p.SIN_CUENTA
+                            ? `<button class="ghost" disabled title="El proveedor no tiene cuenta bancaria registrada">🚫 Sin cuenta</button>
+                               <a class="link-ver" style="display:block;font-size:11px;" href="proveedores.html" target="_blank">Capturársela</a>`
+                            : `<button class="primary" onclick="abrirAplicar('pagar', ${i})">💵 Pagar</button>`}
                     </td>`;
                 tbody.appendChild(tr);
             });
         } catch (error) {
             console.error('Error al cargar lo que está por pagar:', error);
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
         }
     }
 
@@ -275,9 +297,24 @@
         document.getElementById('campoMonto').hidden = esPago;
         if (!esPago) document.getElementById('aMonto').value = Number(fila.TOTAL_FACTURA).toFixed(2);
 
+        // El destino solo aplica cuando sale dinero hacia un proveedor.
+        // Si no tiene cuentas no se debió poder abrir este modal, pero
+        // se vuelve a revisar por si la lista quedó vieja en pantalla.
+        const cuentas = esPago ? (fila.CUENTAS || []) : [];
+        document.getElementById('campoDestino').hidden = !esPago;
+        if (esPago) {
+            if (cuentas.length === 0) {
+                showAlert('Ese proveedor no tiene cuenta bancaria registrada. Captúrasela en Proveedores.', 'error');
+                return;
+            }
+            document.getElementById('aCuentaDestino').innerHTML = cuentas.map(c =>
+                `<option value="${c.ID_CUENTA}">${escapeHtml(c.TIPO_CUENTA)} · ${escapeHtml(c.BANCO_NAME)} · ${escapeHtml(c.CLABE || c.NUMERO_CUENTA || 'sin número')}</option>`).join('');
+        }
+
         document.getElementById('resumenAplicar').innerHTML = esPago
             ? `<div><b>${escapeHtml(fila.FOLIO || '')}</b> — ${escapeHtml(fila.BENEFICIARIO)}</div>
                <div>${escapeHtml(fila.DESCRIPCION || '')}</div>
+               ${fila.DE_CUANTOS > 1 ? `<div>Exhibición <b>${fila.NUMERO} de ${fila.DE_CUANTOS}</b>, programada el ${formatoFecha(fila.FECHA)}</div>` : ''}
                <div>Sale del banco: <b style="color:var(--bad);">${formatMoney(fila.MONTO)}</b></div>`
             : `<div><b>${escapeHtml(fila.FOLIO)}</b></div>
                <div>Entra al banco: <b style="color:var(--ok);">${formatMoney(fila.TOTAL_FACTURA)}</b></div>`;
@@ -296,6 +333,7 @@
         datos.append('referencia', document.getElementById('aReferencia').value);
         datos.append('usuario', usuario());
         if (esCobro) datos.append('monto', document.getElementById('aMonto').value);
+        else datos.append('idCuentaDestino', document.getElementById('aCuentaDestino').value);
         const archivo = document.getElementById('aComprobante').files[0];
         if (archivo) datos.append('comprobante', archivo);
 

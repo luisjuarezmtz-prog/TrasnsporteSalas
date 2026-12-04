@@ -55,9 +55,36 @@ const ORIGENES = ['MANUAL', 'PAGO_PROVEEDOR', 'MANTENIMIENTO', 'FACTURA_CXC'];
 const ETIQUETA_ORIGEN = {
   MANUAL: 'Captura manual',
   PAGO_PROVEEDOR: 'Pago a proveedor',
+  PAGO_RECURRENTE: 'Pago recurrente',
   MANTENIMIENTO: 'Mantenimiento / gestoría',
   FACTURA_CXC: 'Cobro de factura',
 };
+
+// Un pago a proveedor necesita saber A QUÉ CUENTA DE ÉL se deposita. Si
+// el proveedor no tiene ninguna registrada el pago no procede: pagar sin
+// cuenta destino deja un egreso que nadie puede conciliar después.
+async function cuentasDelProveedor(ejecutor, idProveedor) {
+  if (!idProveedor) return [];
+  const [filas] = await ejecutor.query(
+    `SELECT c.ID_CUENTA, c.TIPO_CUENTA, c.NUMERO_CUENTA, c.CLABE,
+            COALESCE(b.BANCO_NAME, 'Sin banco') AS BANCO_NAME
+       FROM proveedores_cuenta c
+       LEFT JOIN c_bancos b ON b.ID_BANCO = c.ID_BANCO
+      WHERE c.ID_PROVEEDOR = ?
+      ORDER BY c.TIPO_CUENTA, c.ID_CUENTA`,
+    [idProveedor]
+  );
+  return filas;
+}
+
+// Texto corto que se guarda como fotografía en el movimiento: el
+// proveedor puede cambiar su CLABE el año que entra y el movimiento
+// viejo tiene que seguir diciendo a dónde se mandó el dinero.
+function etiquetaCuenta(c) {
+  const numero = c.CLABE || c.NUMERO_CUENTA || '';
+  const final = numero ? `****${String(numero).slice(-4)}` : 'sin número';
+  return `${c.BANCO_NAME} ${final}`.slice(0, 80);
+}
 
 function borrarArchivo(ruta) {
   if (!ruta) return;
@@ -317,24 +344,50 @@ router.delete('/banco/movimientos/:id', async (req, res) => {
 // para que no aparezca dos veces.
 router.get('/banco/por-pagar', async (req, res) => {
   try {
-    const [proveedores] = await dbPromesa.query(
+    // Un pago ÚNICO autorizado es un renglón: ID_ORIGEN es el ID_PAGO.
+    const [unicos] = await dbPromesa.query(
       `SELECT 'PAGO_PROVEEDOR' AS ORIGEN, p.ID_PAGO AS ID_ORIGEN, p.FOLIO,
-              pr.NOMBRE_EMPRESARIAL AS BENEFICIARIO, p.DESCRIPCION, p.TOTAL AS MONTO,
-              p.NUMERO_OC, p.OC_FILE_PATH, p.FECHA_SOLICITUD AS FECHA, p.AUTORIZADA_POR
+              pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL AS BENEFICIARIO, p.DESCRIPCION,
+              p.TOTAL AS MONTO, p.NUMERO_OC, p.OC_FILE_PATH,
+              COALESCE(p.FECHA_PROGRAMADA, DATE(p.FECHA_SOLICITUD)) AS FECHA,
+              p.AUTORIZADA_POR, 1 AS NUMERO, 1 AS DE_CUANTOS
          FROM pagos_proveedores p
          INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
         WHERE p.ESTATUS = 'AUTORIZADA'
+          AND p.TIPO_PAGO <> 'RECURRENTE'
           AND NOT EXISTS (SELECT 1 FROM banco_movimientos m
                            WHERE m.ORIGEN = 'PAGO_PROVEEDOR' AND m.ID_ORIGEN = p.ID_PAGO)`
     );
 
+    // Un RECURRENTE es un renglón por cada fecha que falte de pagar, con
+    // su día ya puesto. ID_ORIGEN es el ID_FECHA, no el ID_PAGO: si
+    // fuera el ID_PAGO, el UNIQUE (ORIGEN, ID_ORIGEN) dejaría pagar solo
+    // la primera de las doce exhibiciones.
+    const [recurrentes] = await dbPromesa.query(
+      `SELECT 'PAGO_RECURRENTE' AS ORIGEN, f.ID_FECHA AS ID_ORIGEN, p.FOLIO,
+              pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL AS BENEFICIARIO, p.DESCRIPCION,
+              f.MONTO, p.NUMERO_OC, p.OC_FILE_PATH, f.FECHA_PROGRAMADA AS FECHA,
+              p.AUTORIZADA_POR, f.NUMERO, p.NUM_PAGOS AS DE_CUANTOS
+         FROM pagos_proveedores_fechas f
+         INNER JOIN pagos_proveedores p ON p.ID_PAGO = f.ID_PAGO
+         INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
+        WHERE p.ESTATUS = 'AUTORIZADA'
+          AND p.TIPO_PAGO = 'RECURRENTE'
+          AND NOT EXISTS (SELECT 1 FROM banco_movimientos m
+                           WHERE m.ORIGEN = 'PAGO_RECURRENTE' AND m.ID_ORIGEN = f.ID_FECHA)`
+    );
+
+    const proveedores = [...unicos, ...recurrentes];
+
     const [mantenimientos] = await dbPromesa.query(
       `SELECT 'MANTENIMIENTO' AS ORIGEN, m.ID_MANTENIMIENTO AS ID_ORIGEN, m.FOLIO_OC AS FOLIO,
+              m.ID_PROVEEDOR,
               COALESCE(pr.NOMBRE_EMPRESARIAL, 'Sin proveedor') AS BENEFICIARIO,
               CONCAT(m.TIPO, ': ', COALESCE(m.DESCRIPCION, '')) AS DESCRIPCION,
               COALESCE(m.MONTO_REAL, m.MONTO_ESTIMADO) AS MONTO,
               m.FOLIO_OC AS NUMERO_OC, NULL AS OC_FILE_PATH,
-              m.FECHA_SOLICITUD AS FECHA, m.AUTORIZADO_POR AS AUTORIZADA_POR
+              m.FECHA_SOLICITUD AS FECHA, m.AUTORIZADO_POR AS AUTORIZADA_POR,
+              1 AS NUMERO, 1 AS DE_CUANTOS
          FROM mantenimientos m
          LEFT JOIN proveedores pr ON pr.ID_PROVEEDOR = m.ID_PROVEEDOR
         WHERE m.FOLIO_OC IS NOT NULL
@@ -344,10 +397,47 @@ router.get('/banco/por-pagar', async (req, res) => {
                            WHERE b.ORIGEN = 'MANTENIMIENTO' AND b.ID_ORIGEN = m.ID_MANTENIMIENTO)`
     );
 
-    const data = [...proveedores, ...mantenimientos]
-      .map(f => ({ ...f, FECHA: aISO(f.FECHA), ORIGEN_TEXTO: ETIQUETA_ORIGEN[f.ORIGEN] }))
-      .filter(f => !req.query.origen || f.ORIGEN === String(req.query.origen).toUpperCase())
-      .sort((a, b) => String(a.FECHA).localeCompare(String(b.FECHA)));
+    const crudos = [...proveedores, ...mantenimientos]
+      .filter(f => !req.query.origen || f.ORIGEN === String(req.query.origen).toUpperCase());
+
+    // Las cuentas del proveedor se traen de una sola consulta y se
+    // reparten en memoria: una consulta por renglón pondría de rodillas
+    // la pantalla cuando haya cien pagos por aplicar.
+    const ids = [...new Set(crudos.map(f => f.ID_PROVEEDOR).filter(Boolean))];
+    const porProveedor = new Map();
+    if (ids.length) {
+      const [cuentas] = await dbPromesa.query(
+        `SELECT c.ID_PROVEEDOR, c.ID_CUENTA, c.TIPO_CUENTA, c.NUMERO_CUENTA, c.CLABE,
+                COALESCE(b.BANCO_NAME, 'Sin banco') AS BANCO_NAME
+           FROM proveedores_cuenta c
+           LEFT JOIN c_bancos b ON b.ID_BANCO = c.ID_BANCO
+          WHERE c.ID_PROVEEDOR IN (?)
+          ORDER BY c.TIPO_CUENTA, c.ID_CUENTA`,
+        [ids]
+      );
+      cuentas.forEach(c => {
+        if (!porProveedor.has(c.ID_PROVEEDOR)) porProveedor.set(c.ID_PROVEEDOR, []);
+        porProveedor.get(c.ID_PROVEEDOR).push(c);
+      });
+    }
+
+    const hoy = new Date().toISOString().slice(0, 10);
+
+    const data = crudos
+      .map(f => {
+        const cuentas = porProveedor.get(f.ID_PROVEEDOR) || [];
+        const fecha = aISO(f.FECHA);
+        return {
+          ...f,
+          FECHA: fecha,
+          ORIGEN_TEXTO: ETIQUETA_ORIGEN[f.ORIGEN],
+          VENCIDA: Boolean(fecha) && fecha < hoy,
+          POR_VENCER: Boolean(fecha) && fecha > hoy,
+          CUENTAS: cuentas,
+          SIN_CUENTA: cuentas.length === 0,
+        };
+      })
+      .sort((a, b) => String(a.FECHA).localeCompare(String(b.FECHA)) || a.NUMERO - b.NUMERO);
 
     res.json({
       success: true,
@@ -355,6 +445,8 @@ router.get('/banco/por-pagar', async (req, res) => {
       totales: {
         numero: data.length,
         monto: aPesos(data.reduce((a, f) => a + aCentavos(f.MONTO), 0)),
+        sinCuenta: data.filter(f => f.SIN_CUENTA).length,
+        vencidas: data.filter(f => f.VENCIDA).length,
       },
     });
   } catch (err) {
@@ -372,7 +464,7 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
   const referencia = String(req.body.referencia || '').trim();
   const usuario = (req.body.usuario || 'Sistema').slice(0, 30);
 
-  if (!['PAGO_PROVEEDOR', 'MANTENIMIENTO'].includes(origen)) {
+  if (!['PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO'].includes(origen)) {
     limpiar(); return res.status(400).json({ success: false, message: 'Origen no válido.' });
   }
   if (!req.body.idCuenta) { limpiar(); return res.status(400).json({ success: false, message: 'Elige de qué cuenta sale el pago.' }); }
@@ -385,10 +477,62 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
 
     let concepto;
     let monto;
+    let idProveedor = null;
+    // Lo que hay que hacer DESPUÉS de insertar el movimiento. El
+    // recurrente solo se cierra cuando ya no le queda ninguna fecha
+    // pendiente, y eso no se puede saber antes de insertar esta.
+    let alTerminar = null;
 
-    if (origen === 'PAGO_PROVEEDOR') {
+    if (origen === 'PAGO_RECURRENTE') {
+      const [[f]] = await conexion.query(
+        `SELECT f.ID_FECHA, f.ID_PAGO, f.NUMERO, f.MONTO,
+                p.FOLIO, p.ESTATUS, p.DESCRIPCION, p.NUM_PAGOS,
+                pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL
+           FROM pagos_proveedores_fechas f
+           INNER JOIN pagos_proveedores p ON p.ID_PAGO = f.ID_PAGO
+           INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
+          WHERE f.ID_FECHA = ? FOR UPDATE`,
+        [req.params.id]
+      );
+      if (!f) { await conexion.rollback(); limpiar(); return res.status(404).json({ success: false, message: 'Esa fecha de pago no existe.' }); }
+      if (f.ESTATUS !== 'AUTORIZADA') {
+        await conexion.rollback(); limpiar();
+        return res.status(400).json({
+          success: false,
+          message: f.ESTATUS === 'PAGADA'
+            ? 'Esa solicitud ya quedó pagada por completo.'
+            : `Esa solicitud está ${String(f.ESTATUS).toLowerCase()}: no se puede pagar.`,
+        });
+      }
+
+      idProveedor = f.ID_PROVEEDOR;
+      monto = f.MONTO;
+      concepto = `${f.FOLIO} (${f.NUMERO}/${f.NUM_PAGOS}) · ${f.NOMBRE_EMPRESARIAL} · ${f.DESCRIPCION}`;
+
+      alTerminar = async () => {
+        const [[{ faltan }]] = await conexion.query(
+          `SELECT COUNT(*) AS faltan
+             FROM pagos_proveedores_fechas fe
+            WHERE fe.ID_PAGO = ?
+              AND NOT EXISTS (SELECT 1 FROM banco_movimientos m
+                               WHERE m.ORIGEN = 'PAGO_RECURRENTE' AND m.ID_ORIGEN = fe.ID_FECHA)`,
+          [f.ID_PAGO]
+        );
+        if (faltan > 0) {
+          return `Pago ${f.NUMERO} de ${f.NUM_PAGOS} de ${f.FOLIO} aplicado. Faltan ${faltan}.`;
+        }
+        await conexion.query(
+          `UPDATE pagos_proveedores
+              SET ESTATUS = 'PAGADA', PAGADA_POR = ?, FECHA_PAGO = ?, REFERENCIA_PAGO = ?
+            WHERE ID_PAGO = ?`,
+          [usuario, fecha, referencia.slice(0, 100), f.ID_PAGO]
+        );
+        return `Último pago de ${f.FOLIO} aplicado: la solicitud queda pagada por completo.`;
+      };
+    } else if (origen === 'PAGO_PROVEEDOR') {
       const [[p]] = await conexion.query(
-        `SELECT p.FOLIO, p.ESTATUS, p.TOTAL, p.DESCRIPCION, pr.NOMBRE_EMPRESARIAL
+        `SELECT p.FOLIO, p.ESTATUS, p.TOTAL, p.DESCRIPCION, p.TIPO_PAGO,
+                pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL
            FROM pagos_proveedores p
            INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
           WHERE p.ID_PAGO = ? FOR UPDATE`,
@@ -417,11 +561,20 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
         ]
       );
 
+      if (p.TIPO_PAGO === 'RECURRENTE') {
+        await conexion.rollback(); limpiar();
+        return res.status(400).json({
+          success: false,
+          message: 'Esa solicitud es recurrente: se paga fecha por fecha, no de una sola vez.',
+        });
+      }
+
+      idProveedor = p.ID_PROVEEDOR;
       monto = p.TOTAL;
       concepto = `${p.FOLIO} · ${p.NOMBRE_EMPRESARIAL} · ${p.DESCRIPCION}`;
     } else {
       const [[m]] = await conexion.query(
-        `SELECT m.FOLIO_OC, m.ESTATUS, m.FECHA_PAGO, m.TIPO, m.DESCRIPCION,
+        `SELECT m.FOLIO_OC, m.ESTATUS, m.FECHA_PAGO, m.TIPO, m.DESCRIPCION, m.ID_PROVEEDOR,
                 COALESCE(m.MONTO_REAL, m.MONTO_ESTIMADO) AS MONTO,
                 COALESCE(pr.NOMBRE_EMPRESARIAL, 'Sin proveedor') AS NOMBRE_EMPRESARIAL
            FROM mantenimientos m
@@ -444,6 +597,7 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
         [fecha, req.params.id]
       );
 
+      idProveedor = m.ID_PROVEEDOR;
       monto = m.MONTO;
       concepto = `${m.FOLIO_OC} · ${m.NOMBRE_EMPRESARIAL} · ${m.TIPO}`;
     }
@@ -456,23 +610,62 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
       });
     }
 
+    // ── A QUÉ CUENTA DEL PROVEEDOR SE LE DEPOSITA ─────────────────────
+    // Se valida aquí, antes de insertar el movimiento, aunque la
+    // pantalla ya lo haya revisado: quien pega la petición a mano se
+    // salta la pantalla, no esto. Como todo va en una transacción, los
+    // UPDATE de arriba se deshacen al salir por aquí.
+    const cuentas = await cuentasDelProveedor(conexion, idProveedor);
+    if (cuentas.length === 0) {
+      await conexion.rollback(); limpiar();
+      return res.status(400).json({
+        success: false,
+        sinCuenta: true,
+        message: 'Ese proveedor no tiene ninguna cuenta bancaria registrada. Captúrasela en Proveedores y vuelve a intentar.',
+      });
+    }
+
+    // Con una sola cuenta no hay nada que elegir y se toma esa; con
+    // varias, la pantalla manda cuál. Una cuenta que no sea de ese
+    // proveedor se rechaza: el id viaja por la petición.
+    const elegida = req.body.idCuentaDestino
+      ? cuentas.find(c => String(c.ID_CUENTA) === String(req.body.idCuentaDestino))
+      : (cuentas.length === 1 ? cuentas[0] : null);
+
+    if (!elegida) {
+      await conexion.rollback(); limpiar();
+      return res.status(400).json({
+        success: false,
+        message: req.body.idCuentaDestino
+          ? 'Esa cuenta destino no es de este proveedor.'
+          : 'Elige a cuál de las cuentas del proveedor se le deposita.',
+      });
+    }
+
     // El UNIQUE de (ORIGEN, ID_ORIGEN) es lo que de verdad impide el
     // doble pago si dos personas le dan al mismo tiempo.
     await conexion.query(
       `INSERT INTO banco_movimientos
-         (ID_CUENTA, FECHA, TIPO, CONCEPTO, MONTO, REFERENCIA, ORIGEN, ID_ORIGEN, FILE_PATH, FILE_NAME, USUARIO)
-       VALUES (?, ?, 'EGRESO', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (ID_CUENTA, FECHA, TIPO, CONCEPTO, MONTO, REFERENCIA, ORIGEN, ID_ORIGEN,
+          ID_CUENTA_DESTINO, CUENTA_DESTINO, FILE_PATH, FILE_NAME, USUARIO)
+       VALUES (?, ?, 'EGRESO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.body.idCuenta, fecha, concepto.slice(0, 255), monto, referencia.slice(0, 100),
         origen, req.params.id,
+        elegida.ID_CUENTA, etiquetaCuenta(elegida),
         req.file ? `uploads/banco/${req.file.filename}` : null,
         req.file ? req.file.originalname : null,
         usuario,
       ]
     );
 
+    const cierre = alTerminar ? await alTerminar() : null;
+
     await conexion.commit();
-    res.json({ success: true, message: 'Pago aplicado y egreso registrado en el banco.' });
+    res.json({
+      success: true,
+      message: `${cierre || 'Pago aplicado y egreso registrado en el banco.'} Depósito a ${etiquetaCuenta(elegida)}.`,
+    });
   } catch (err) {
     await conexion.rollback(); limpiar();
     if (err.code === 'ER_DUP_ENTRY') {

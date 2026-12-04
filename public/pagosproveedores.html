@@ -137,14 +137,49 @@
                     <label>Descripción *</label>
                     <textarea id="fDescripcion" rows="2" placeholder="Qué se le está pagando al proveedor"></textarea>
                 </div>
-                <div class="grid grid-2" style="margin-bottom:10px;">
+                <div class="field" style="margin-bottom:10px;">
+                    <label>Número de orden de compra</label>
+                    <input type="text" id="fNumeroOc" placeholder="El que trae la OC del proveedor">
+                </div>
+
+                <h6 class="seccion">Cuándo se paga</h6>
+                <div class="grid grid-4" style="margin-bottom:10px;">
                     <div class="field">
-                        <label>Número de orden de compra</label>
-                        <input type="text" id="fNumeroOc" placeholder="El que trae la OC del proveedor">
+                        <label>Tipo de pago *</label>
+                        <select id="fTipoPago" onchange="pintarCalendario()">
+                            <option value="UNICO" selected>Pago único</option>
+                            <option value="RECURRENTE">Pago recurrente</option>
+                        </select>
                     </div>
-                    <div class="field" style="justify-content:flex-end;">
-                        <button type="button" class="primary" id="btnGuardar" onclick="guardarSolicitud()">💾 Guardar</button>
+                    <div class="field">
+                        <label id="etiquetaFecha">Fecha de pago *</label>
+                        <input type="date" id="fFechaProgramada" onchange="pintarCalendario()">
                     </div>
+                    <div class="field campo-recurrente" hidden>
+                        <label>Cada cuándo *</label>
+                        <select id="fFrecuencia" onchange="pintarCalendario()">
+                            <option value="SEMANAL">Semanal</option>
+                            <option value="QUINCENAL">Quincenal</option>
+                            <option value="MENSUAL" selected>Mensual</option>
+                            <option value="BIMESTRAL">Bimestral</option>
+                            <option value="TRIMESTRAL">Trimestral</option>
+                            <option value="ANUAL">Anual</option>
+                        </select>
+                    </div>
+                    <div class="field campo-recurrente" hidden>
+                        <label>Cuántos pagos *</label>
+                        <input type="number" id="fNumPagos" min="2" max="60" step="1" value="12" oninput="pintarCalendario()">
+                    </div>
+                </div>
+
+                <div id="cajaCalendario" class="bloque" hidden style="margin-bottom:10px;">
+                    <div class="stat-label" style="margin-bottom:6px;">Fechas que se van a programar</div>
+                    <div id="avisoCompromiso" class="hint" style="margin-bottom:8px;"></div>
+                    <div id="listaCalendario" class="datos-banco"></div>
+                </div>
+
+                <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+                    <button type="button" class="primary" id="btnGuardar" onclick="guardarSolicitud()">💾 Guardar</button>
                 </div>
 
                 <div id="cajaCuentas" class="bloque" hidden>
@@ -202,7 +237,8 @@
         CANCELADA:  ['badge-muted', 'Cancelada'],
     };
 
-    const CAMPOS = ['fProveedor', 'fSubtotal', 'fTasaIva', 'fDescripcion', 'fNumeroOc'];
+    const CAMPOS = ['fProveedor', 'fSubtotal', 'fTasaIva', 'fDescripcion', 'fNumeroOc',
+                    'fTipoPago', 'fFechaProgramada', 'fFrecuencia', 'fNumPagos'];
 
     let modalPago;
     let proveedores = [];
@@ -216,6 +252,76 @@
         const iva = Math.round(subtotal * tasa) / 100;
         document.getElementById('fIva').value = formatMoney(iva);
         document.getElementById('fTotal').value = formatMoney(subtotal + iva);
+    }
+
+    // ──────────────────── CALENDARIO DE PAGOS ────────────────────
+    // Esta copia de la regla es solo para que el capturista vea las
+    // fechas antes de guardar. Las que valen son las que genera el
+    // servidor, que es quien las escribe.
+    const FRECUENCIAS = {
+        SEMANAL: { dias: 7 }, QUINCENAL: { dias: 15 },
+        MENSUAL: { meses: 1 }, BIMESTRAL: { meses: 2 },
+        TRIMESTRAL: { meses: 3 }, ANUAL: { meses: 12 },
+    };
+
+    function aISO(d) {
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    }
+
+    // El 31 más un mes no existe en febrero: se recorta al último día
+    // del mes destino, que es como lo entiende quien cobra "el 31".
+    function sumarMeses(base, meses) {
+        const dia = base.getUTCDate();
+        const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + meses, 1));
+        const ultimo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+        d.setUTCDate(Math.min(dia, ultimo));
+        return d;
+    }
+
+    function generarFechas(inicio, frecuencia, numPagos) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio)) return [];
+        const base = new Date(`${inicio}T00:00:00Z`);
+        const regla = FRECUENCIAS[frecuencia] || FRECUENCIAS.MENSUAL;
+        const fechas = [];
+        for (let i = 0; i < numPagos; i++) {
+            fechas.push(i === 0 ? aISO(base)
+                : aISO(regla.meses ? sumarMeses(base, regla.meses * i)
+                                   : new Date(base.getTime() + regla.dias * i * 86400000)));
+        }
+        return fechas;
+    }
+
+    function pintarCalendario() {
+        const recurrente = document.getElementById('fTipoPago').value === 'RECURRENTE';
+        document.querySelectorAll('.campo-recurrente').forEach(el => el.hidden = !recurrente);
+        document.getElementById('etiquetaFecha').textContent =
+            recurrente ? 'Fecha del primer pago *' : 'Fecha de pago *';
+
+        const caja = document.getElementById('cajaCalendario');
+        caja.querySelector('.stat-label').textContent = 'Fechas que se van a programar';
+        if (!recurrente) { caja.hidden = true; return; }
+
+        const inicio = document.getElementById('fFechaProgramada').value;
+        const numPagos = Number(document.getElementById('fNumPagos').value) || 0;
+        const fechas = numPagos >= 2 ? generarFechas(inicio, document.getElementById('fFrecuencia').value, numPagos) : [];
+
+        if (fechas.length === 0) {
+            caja.hidden = false;
+            document.getElementById('avisoCompromiso').textContent =
+                'Captura la fecha del primer pago y cuántos pagos son (mínimo 2).';
+            document.getElementById('listaCalendario').innerHTML = '';
+            return;
+        }
+
+        const subtotal = Number(document.getElementById('fSubtotal').value) || 0;
+        const total = subtotal + Math.round(subtotal * (Number(document.getElementById('fTasaIva').value) || 0)) / 100;
+
+        caja.hidden = false;
+        document.getElementById('avisoCompromiso').innerHTML =
+            `Cada fecha se cobra <b>completa</b>: ${fechas.length} pagos de ${formatMoney(total)}. ` +
+            `Compromiso total <b>${formatMoney(total * fechas.length)}</b>.`;
+        document.getElementById('listaCalendario').innerHTML = fechas.map((f, i) =>
+            `<div><b>${i + 1}.</b> ${formatoFecha(f)}</div>`).join('');
     }
 
     // ───────────────────────── CATÁLOGO ─────────────────────────
@@ -270,7 +376,11 @@
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(p.FOLIO)}</td>
-                    <td>${formatoFecha(p.FECHA_SOLICITUD)}<span class="hint" style="display:block;">${escapeHtml(p.SOLICITADA_POR || '—')}</span></td>
+                    <td>${formatoFecha(p.FECHA_SOLICITUD)}<span class="hint" style="display:block;">${escapeHtml(p.SOLICITADA_POR || '—')}</span>
+                        ${p.TIPO_PAGO === 'RECURRENTE'
+                            ? `<span class="badge badge-warn">${p.NUM_PAGOS} pagos</span>`
+                            : ''}
+                        <span class="hint" style="display:block;">Paga ${formatoFecha(p.FECHA_PROGRAMADA)}</span></td>
                     <td>${escapeHtml(p.NOMBRE_EMPRESARIAL)}</td>
                     <td>${escapeHtml(p.DESCRIPCION)}</td>
                     <td class="text-right" style="font-weight:700;">${formatMoney(p.TOTAL)}
@@ -312,7 +422,12 @@
             '<span class="hint">Se registra como <b>solicitada</b>. Falta anexar la orden de compra y que la autoricen.</span>';
         ['fProveedor', 'fSubtotal', 'fDescripcion', 'fNumeroOc'].forEach(id => document.getElementById(id).value = '');
         document.getElementById('fTasaIva').value = '16';
+        document.getElementById('fTipoPago').value = 'UNICO';
+        document.getElementById('fFechaProgramada').value = new Date().toISOString().split('T')[0];
+        document.getElementById('fFrecuencia').value = 'MENSUAL';
+        document.getElementById('fNumPagos').value = '12';
         calcularImpuestos();
+        pintarCalendario();
         CAMPOS.forEach(id => document.getElementById(id).disabled = false);
         document.getElementById('btnGuardar').hidden = false;
         document.getElementById('cajaCuentas').hidden = true;
@@ -322,6 +437,35 @@
         document.getElementById('zonaPago').innerHTML = '<p class="hint" style="margin:0;">Todavía no se paga.</p>';
         document.getElementById('accionesPie').innerHTML = '';
         modalPago.show();
+    }
+
+    // Lo ya guardado: cada fecha con su movimiento del banco si ya se
+    // pagó. Lo que no tiene movimiento sigue pendiente.
+    function pintarCalendarioGuardado(calendario, compromiso, p) {
+        const caja = document.getElementById('cajaCalendario');
+        const recurrente = p.TIPO_PAGO === 'RECURRENTE';
+
+        // Aunque ya no se pueda editar, la frecuencia y el número de
+        // pagos tienen que verse: son parte de lo que se autorizó.
+        document.querySelectorAll('.campo-recurrente').forEach(el => el.hidden = !recurrente);
+        document.getElementById('etiquetaFecha').textContent =
+            recurrente ? 'Fecha del primer pago' : 'Fecha de pago';
+
+        if (!recurrente || calendario.length === 0) { caja.hidden = true; return; }
+
+        const pagadas = calendario.filter(f => f.PAGADA).length;
+        caja.hidden = false;
+        caja.querySelector('.stat-label').textContent = 'Calendario de pagos';
+        document.getElementById('avisoCompromiso').innerHTML =
+            `${pagadas} de ${calendario.length} pagos aplicados. Compromiso total <b>${formatMoney(compromiso)}</b>.`;
+        document.getElementById('listaCalendario').innerHTML = calendario.map(f => `
+            <div>
+                <b>${f.NUMERO}.</b> ${formatoFecha(f.FECHA_PROGRAMADA)} · ${formatMoney(f.MONTO)}
+                ${f.PAGADA
+                    ? `<span class="badge badge-ok">Pagado ${formatoFecha(f.FECHA_PAGADA)}</span>
+                       <span class="hint">${escapeHtml(f.CUENTA_DESTINO || '')} ${escapeHtml(f.REFERENCIA || '')}</span>`
+                    : '<span class="badge badge-warn">Pendiente</span>'}
+            </div>`).join('');
     }
 
     async function abrirPago(id) {
@@ -345,7 +489,16 @@
             document.getElementById('fTasaIva').value = String(Number(p.TASA_IVA));
             document.getElementById('fDescripcion').value = p.DESCRIPCION;
             document.getElementById('fNumeroOc').value = p.NUMERO_OC || '';
+            document.getElementById('fTipoPago').value = p.TIPO_PAGO || 'UNICO';
+            document.getElementById('fFechaProgramada').value = String(p.FECHA_PROGRAMADA || '').slice(0, 10);
+            document.getElementById('fFrecuencia').value = p.FRECUENCIA || 'MENSUAL';
+            document.getElementById('fNumPagos').value = String(p.NUM_PAGOS || 1);
             calcularImpuestos();
+
+            // Mientras es editable se ve la simulación; ya autorizada se
+            // ve el calendario real, con lo que ya se pagó.
+            if (editable) pintarCalendario();
+            else pintarCalendarioGuardado(json.calendario || [], json.compromiso, p);
 
             CAMPOS.forEach(id => document.getElementById(id).disabled = !editable);
             document.getElementById('btnGuardar').hidden = !editable;
@@ -487,6 +640,10 @@
             tasaIva: document.getElementById('fTasaIva').value,
             descripcion: document.getElementById('fDescripcion').value,
             numeroOc: document.getElementById('fNumeroOc').value,
+            tipoPago: document.getElementById('fTipoPago').value,
+            fechaProgramada: document.getElementById('fFechaProgramada').value,
+            frecuencia: document.getElementById('fFrecuencia').value,
+            numPagos: Number(document.getElementById('fNumPagos').value) || 1,
             usuario: usuario(),
         };
 

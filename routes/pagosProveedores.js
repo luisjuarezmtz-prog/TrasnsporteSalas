@@ -86,6 +86,75 @@ function calcularImpuestos(subtotal, tasa) {
   return { subtotal, tasa, iva, total: Math.round((subtotal + iva) * 100) / 100 };
 }
 
+// ── Calendario de pagos ────────────────────────────────────────────────
+// Un recurrente cobra el TOTAL COMPLETO en cada fecha: una iguala de
+// $11,600 al mes por 12 meses son $139,200, no $11,600 repartidos. No
+// reparte nada.
+const FRECUENCIAS = {
+  SEMANAL: { etiqueta: 'Semanal', dias: 7 },
+  QUINCENAL: { etiqueta: 'Quincenal', dias: 15 },
+  MENSUAL: { etiqueta: 'Mensual', meses: 1 },
+  BIMESTRAL: { etiqueta: 'Bimestral', meses: 2 },
+  TRIMESTRAL: { etiqueta: 'Trimestral', meses: 3 },
+  ANUAL: { etiqueta: 'Anual', meses: 12 },
+};
+
+const TOPE_PAGOS = 60;
+
+// mysql2 entrega las columnas DATE como objetos Date; la pantalla espera
+// el texto YYYY-MM-DD.
+function fechaISO(valor) {
+  if (!valor) return null;
+  if (valor instanceof Date) {
+    return `${valor.getFullYear()}-${String(valor.getMonth() + 1).padStart(2, '0')}-${String(valor.getDate()).padStart(2, '0')}`;
+  }
+  return String(valor).slice(0, 10);
+}
+
+// Se trabaja con UTC a propósito: con `new Date('2026-01-31')` el motor
+// toma medianoche UTC, y si luego se leyera en hora local la fecha se
+// recorrería un día hacia atrás en México.
+function aISO(d) {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+// Sumar meses a un día 29, 30 o 31 se sale del mes corto: el 31 de enero
+// más un mes daría 3 de marzo. Se recorta al último día del mes destino,
+// que es como lo entiende cualquiera que cobra "el 31 de cada mes".
+function sumarMeses(base, meses) {
+  const dia = base.getUTCDate();
+  const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + meses, 1));
+  const ultimo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(dia, ultimo));
+  return d;
+}
+
+function generarFechas(fechaInicio, frecuencia, numPagos) {
+  const base = new Date(`${fechaInicio}T00:00:00Z`);
+  const regla = FRECUENCIAS[frecuencia];
+  const fechas = [];
+
+  for (let i = 0; i < numPagos; i++) {
+    if (i === 0) { fechas.push(aISO(base)); continue; }
+    // Siempre se cuenta desde la fecha de inicio y no desde la anterior:
+    // acumular corrimientos haría que el pago 12 cayera en otro día.
+    fechas.push(aISO(regla.meses ? sumarMeses(base, regla.meses * i) : new Date(base.getTime() + regla.dias * i * 86400000)));
+  }
+  return fechas;
+}
+
+// Borra y vuelve a escribir el calendario. Solo se llama mientras la
+// solicitud sigue SOLICITADA: una vez autorizada, mover las fechas sería
+// cambiar lo que alguien ya aprobó.
+async function escribirCalendario(conexion, idPago, fechas, monto) {
+  await conexion.query('DELETE FROM pagos_proveedores_fechas WHERE ID_PAGO = ?', [idPago]);
+  if (!fechas.length) return;
+  await conexion.query(
+    'INSERT INTO pagos_proveedores_fechas (ID_PAGO, NUMERO, FECHA_PROGRAMADA, MONTO) VALUES ?',
+    [fechas.map((f, i) => [idPago, i + 1, f, monto])]
+  );
+}
+
 const SELECT_BASE = `
   SELECT p.*, pr.NOMBRE_EMPRESARIAL, pr.NOMBRE_PROVEEDOR, pr.RFC, pr.DIAS_CREDITO
     FROM pagos_proveedores p
@@ -202,10 +271,41 @@ function leerCaptura(body) {
   if (!TASAS_IVA.includes(tasa)) return { error: 'La tasa de IVA no es válida.' };
   if (!descripcion) return { error: 'Captura la descripción del pago.' };
 
+  const tipoPago = String(body.tipoPago || 'UNICO').toUpperCase();
+  if (!['UNICO', 'RECURRENTE'].includes(tipoPago)) return { error: 'El tipo de pago no es válido.' };
+
+  const fechaProgramada = String(body.fechaProgramada || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaProgramada)) {
+    return { error: tipoPago === 'UNICO' ? 'Captura la fecha de pago.' : 'Captura la fecha del primer pago.' };
+  }
+
+  let frecuencia = null;
+  let numPagos = 1;
+
+  if (tipoPago === 'RECURRENTE') {
+    frecuencia = String(body.frecuencia || '').toUpperCase();
+    if (!FRECUENCIAS[frecuencia]) return { error: 'Elige cada cuándo se paga.' };
+
+    numPagos = Number(body.numPagos);
+    if (!Number.isInteger(numPagos) || numPagos < 2) {
+      return { error: 'Un pago recurrente lleva cuando menos 2 pagos. Si es uno solo, elige pago único.' };
+    }
+    if (numPagos > TOPE_PAGOS) {
+      return { error: `Son demasiados pagos (el tope es ${TOPE_PAGOS}). Si es un contrato abierto, levanta una solicitud por periodo.` };
+    }
+  }
+
+  const importes = calcularImpuestos(Math.round(subtotal * 100) / 100, tasa);
+
   return {
-    ...calcularImpuestos(Math.round(subtotal * 100) / 100, tasa),
+    ...importes,
     descripcion: descripcion.slice(0, 255),
     numeroOc: String(body.numeroOc || '').trim().slice(0, 50) || null,
+    tipoPago,
+    fechaProgramada,
+    frecuencia,
+    numPagos,
+    fechas: generarFechas(fechaProgramada, frecuencia || 'MENSUAL', numPagos),
   };
 }
 
@@ -238,29 +338,52 @@ router.post('/pagos-proveedores', async (req, res) => {
     );
     const folio = `SP-${String((ultimo || 0) + 1).padStart(5, '0')}`;
 
-    const [resultado] = await dbPromesa.query(
-      `INSERT INTO pagos_proveedores
-         (FOLIO, ID_PROVEEDOR, SUBTOTAL, TASA_IVA, IVA, TOTAL, DESCRIPCION, NUMERO_OC, SOLICITADA_POR)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        folio,
-        idProveedor,
-        captura.subtotal,
-        captura.tasa,
-        captura.iva,
-        captura.total,
-        captura.descripcion,
-        captura.numeroOc,
-        (req.body.usuario || 'Sistema').slice(0, 30),
-      ]
-    );
+    // La solicitud y su calendario entran juntos o no entra ninguno: una
+    // solicitud recurrente sin fechas no se podria pagar nunca.
+    const conexion = await dbPromesa.getConnection();
+    try {
+      await conexion.beginTransaction();
 
-    res.json({
-      success: true,
-      message: `Solicitud ${folio} registrada. Falta anexar la orden de compra para poder autorizarla.`,
-      id_pago: resultado.insertId,
-      folio,
-    });
+      const [resultado] = await conexion.query(
+        `INSERT INTO pagos_proveedores
+           (FOLIO, ID_PROVEEDOR, SUBTOTAL, TASA_IVA, IVA, TOTAL, DESCRIPCION, NUMERO_OC,
+            TIPO_PAGO, FECHA_PROGRAMADA, FRECUENCIA, NUM_PAGOS, SOLICITADA_POR)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          folio,
+          idProveedor,
+          captura.subtotal,
+          captura.tasa,
+          captura.iva,
+          captura.total,
+          captura.descripcion,
+          captura.numeroOc,
+          captura.tipoPago,
+          captura.fechaProgramada,
+          captura.frecuencia,
+          captura.numPagos,
+          (req.body.usuario || 'Sistema').slice(0, 30),
+        ]
+      );
+
+      await escribirCalendario(conexion, resultado.insertId, captura.fechas, captura.total);
+      await conexion.commit();
+
+      const compromiso = Math.round(captura.total * captura.numPagos * 100) / 100;
+      res.json({
+        success: true,
+        message: captura.tipoPago === 'RECURRENTE'
+          ? `Solicitud ${folio} registrada: ${captura.numPagos} pagos de ${captura.total.toFixed(2)} (${compromiso.toFixed(2)} en total). Falta anexar la orden de compra para poder autorizarla.`
+          : `Solicitud ${folio} registrada. Falta anexar la orden de compra para poder autorizarla.`,
+        id_pago: resultado.insertId,
+        folio,
+      });
+    } catch (err) {
+      await conexion.rollback();
+      throw err;
+    } finally {
+      conexion.release();
+    }
   } catch (err) {
     console.error('Error al registrar la solicitud de pago:', err);
     res.status(500).json({ success: false, message: 'Error al registrar la solicitud.' });
@@ -285,22 +408,41 @@ router.put('/pagos-proveedores/:id', async (req, res) => {
       });
     }
 
-    await dbPromesa.query(
-      `UPDATE pagos_proveedores
-          SET ID_PROVEEDOR = ?, SUBTOTAL = ?, TASA_IVA = ?, IVA = ?, TOTAL = ?,
-              DESCRIPCION = ?, NUMERO_OC = ?
-        WHERE ID_PAGO = ?`,
-      [
-        req.body.idProveedor,
-        captura.subtotal,
-        captura.tasa,
-        captura.iva,
-        captura.total,
-        captura.descripcion,
-        captura.numeroOc,
-        req.params.id,
-      ]
-    );
+    // Editar vuelve a generar el calendario completo. Se puede porque
+    // aqui la solicitud sigue SOLICITADA: nadie ha autorizado nada y no
+    // hay ningun pago hecho contra esas fechas.
+    const conexion = await dbPromesa.getConnection();
+    try {
+      await conexion.beginTransaction();
+      await conexion.query(
+        `UPDATE pagos_proveedores
+            SET ID_PROVEEDOR = ?, SUBTOTAL = ?, TASA_IVA = ?, IVA = ?, TOTAL = ?,
+                DESCRIPCION = ?, NUMERO_OC = ?, TIPO_PAGO = ?, FECHA_PROGRAMADA = ?,
+                FRECUENCIA = ?, NUM_PAGOS = ?
+          WHERE ID_PAGO = ?`,
+        [
+          req.body.idProveedor,
+          captura.subtotal,
+          captura.tasa,
+          captura.iva,
+          captura.total,
+          captura.descripcion,
+          captura.numeroOc,
+          captura.tipoPago,
+          captura.fechaProgramada,
+          captura.frecuencia,
+          captura.numPagos,
+          req.params.id,
+        ]
+      );
+      await escribirCalendario(conexion, req.params.id, captura.fechas, captura.total);
+      await conexion.commit();
+    } catch (err) {
+      await conexion.rollback();
+      throw err;
+    } finally {
+      conexion.release();
+    }
     res.json({ success: true, message: 'Solicitud actualizada.' });
   } catch (err) {
     console.error('Error al actualizar la solicitud de pago:', err);
@@ -453,7 +595,7 @@ router.post('/pagos-proveedores/:id/pago', subirComprobante, async (req, res) =>
     await conexion.beginTransaction();
 
     const [[pago]] = await conexion.query(
-      'SELECT FOLIO, ESTATUS FROM pagos_proveedores WHERE ID_PAGO = ? FOR UPDATE',
+      'SELECT FOLIO, ESTATUS, TIPO_PAGO FROM pagos_proveedores WHERE ID_PAGO = ? FOR UPDATE',
       [req.params.id]
     );
     if (!pago) {
@@ -467,6 +609,17 @@ router.post('/pagos-proveedores/:id/pago', subirComprobante, async (req, res) =>
         message: pago.ESTATUS === 'SOLICITADA'
           ? 'Este pago todavía no está autorizado.'
           : `Esta solicitud está ${ETIQUETA[pago.ESTATUS]}: ya no se puede pagar.`,
+      });
+    }
+
+    // Un recurrente se paga fecha por fecha desde Banco. Si se cerrara
+    // desde aquí quedarían las doce exhibiciones dadas por pagadas con
+    // un solo movimiento, y el banco no cuadraría con la realidad.
+    if (pago.TIPO_PAGO === 'RECURRENTE') {
+      await conexion.rollback(); limpiar();
+      return res.status(400).json({
+        success: false,
+        message: 'Este pago es recurrente: cada exhibición se aplica desde Banco › Pagos por Aplicar, en su fecha.',
       });
     }
 
@@ -504,7 +657,33 @@ router.get('/pagos-proveedores/:id', async (req, res) => {
   try {
     const [[pago]] = await dbPromesa.query(`${SELECT_BASE} WHERE p.ID_PAGO = ?`, [req.params.id]);
     if (!pago) return res.status(404).json({ success: false, message: 'Solicitud no encontrada.' });
-    res.json({ success: true, data: pago });
+
+    // Si cada exhibición ya se pagó no se guarda: se deduce de que
+    // exista su movimiento en el banco. Así no hay dos verdades.
+    const [calendario] = await dbPromesa.query(
+      `SELECT f.ID_FECHA, f.NUMERO, f.FECHA_PROGRAMADA, f.MONTO,
+              m.ID_MOVIMIENTO, m.FECHA AS FECHA_PAGADA, m.REFERENCIA, m.CUENTA_DESTINO
+         FROM pagos_proveedores_fechas f
+         LEFT JOIN banco_movimientos m
+                ON m.ID_ORIGEN = f.ID_FECHA AND m.ORIGEN = 'PAGO_RECURRENTE'
+        WHERE f.ID_PAGO = ?
+        ORDER BY f.NUMERO`,
+      [req.params.id]
+    );
+
+    const compromiso = calendario.reduce((a, f) => a + Math.round(Number(f.MONTO) * 100), 0) / 100;
+
+    res.json({
+      success: true,
+      data: pago,
+      calendario: calendario.map(f => ({
+        ...f,
+        FECHA_PROGRAMADA: fechaISO(f.FECHA_PROGRAMADA),
+        FECHA_PAGADA: fechaISO(f.FECHA_PAGADA),
+        PAGADA: Boolean(f.ID_MOVIMIENTO),
+      })),
+      compromiso,
+    });
   } catch (err) {
     console.error('Error al consultar la solicitud de pago:', err);
     res.status(500).json({ success: false, message: 'Error al consultar la solicitud.' });
