@@ -106,32 +106,6 @@
     </div>
 </div>
 
-<!-- MODAL: SOLICITAR REAPERTURA -->
-<div class="modal fade" id="modalReapertura" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">🔓 Solicitar reapertura</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-            </div>
-            <div class="modal-body">
-                <p class="hint" style="margin:0 0 14px;">
-                    Esta comprobación ya está cerrada. La reapertura la tiene que autorizar alguien más
-                    en <b>Solicitudes de Reapertura</b>; mientras tanto sigue cerrada.
-                </p>
-                <div class="field">
-                    <label>Motivo de la reapertura *</label>
-                    <textarea id="motivoReapertura" rows="3" placeholder="Por qué hay que volver a abrirla"></textarea>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="ghost" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="primary" onclick="enviarSolicitudReapertura()">Enviar solicitud</button>
-            </div>
-        </div>
-    </div>
-</div>
-
 <!-- MODAL: COMPROBACIÓN -->
 <div class="modal fade" id="modalComprobacion" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
@@ -179,6 +153,22 @@
                 </div>
 
                 <h6 class="seccion">Solicitudes de reapertura</h6>
+
+                <div id="panelReapertura" class="rubro-card" hidden>
+                    <p class="hint" style="margin:0 0 12px;">
+                        Esta comprobación ya está cerrada. La reapertura la tiene que autorizar alguien más
+                        en <b>Solicitudes de Reapertura</b>; mientras tanto sigue cerrada.
+                    </p>
+                    <div class="field">
+                        <label>Motivo de la reapertura *</label>
+                        <textarea id="motivoReapertura" rows="3" placeholder="Por qué hay que volver a abrirla"></textarea>
+                    </div>
+                    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+                        <button type="button" class="ghost" onclick="mostrarPanelReapertura(false)">Cancelar</button>
+                        <button type="button" class="primary" onclick="enviarSolicitudReapertura()">Enviar solicitud</button>
+                    </div>
+                </div>
+
                 <div id="historialReaperturas" style="margin-bottom:8px;"></div>
 
                 <h6 class="seccion">Comprobaciones del chofer</h6>
@@ -245,7 +235,7 @@
         { clave: 'EFECTIVO',         etiqueta: '💵 Efectivo',                   deposito: false, comprobable: true,  ligaChofer: false },
     ];
 
-    let modalViajes, modalComprobacion, modalReapertura;
+    let modalViajes, modalComprobacion;
     let empleados = [];
     let comprobacionActual = null;
 
@@ -380,9 +370,8 @@
             if (!json.success) return showAlert(json.message, 'error');
 
             showAlert(json.message, json.yaExistia ? 'info' : 'success');
-            modalViajes.hide();
             cargarLista();
-            abrirComprobacion(json.id_comprobacion);
+            abrirDespuesDeCerrar(modalViajes, () => abrirComprobacion(json.id_comprobacion));
         } catch (error) {
             console.error('Error al abrir la comprobación:', error);
             showAlert('Error de conexión.', 'error');
@@ -390,6 +379,17 @@
     }
 
     // ───────────────────────── COMPROBACIÓN ─────────────────────────
+    // Bootstrap tarda ~300 ms en cerrar un modal. Si durante esa
+    // animación se abre el siguiente quedan dos fondos oscuros y, al
+    // terminar de cerrarse el primero, el <body> pierde el bloqueo de
+    // scroll y el modal que quedó abierto se ve cortado. Se espera.
+    function abrirDespuesDeCerrar(modal, abrir) {
+        const el = modal._element;
+        if (!el.classList.contains('show')) return abrir();
+        el.addEventListener('hidden.bs.modal', abrir, { once: true });
+        modal.hide();
+    }
+
     async function abrirComprobacion(id) {
         try {
             const res = await fetch(`/api/comprobacion-gastos/${id}`);
@@ -525,6 +525,7 @@
     // Deja ver por qué se reabrió algo, que es justo lo que se quiere
     // poder auditar después.
     function pintarReaperturas(c) {
+        document.getElementById('panelReapertura').hidden = true;
         const cont = document.getElementById('historialReaperturas');
         const lista = c.reaperturas || [];
 
@@ -580,13 +581,21 @@
         btn.className = 'ghost';
         btn.textContent = pendiente ? '🕒 Reapertura en espera de autorización' : '🔓 Solicitar reapertura';
         btn.disabled = pendiente;
-        btn.onclick = () => abrirModalReapertura();
+        btn.onclick = () => mostrarPanelReapertura(true);
         cont.appendChild(btn);
     }
 
-    function abrirModalReapertura() {
+    // Pedir el motivo dentro del mismo modal y no en otro encima: dos
+    // modales de Bootstrap a la vez dejan el segundo detrás del primero y
+    // apilan dos fondos oscuros.
+    function mostrarPanelReapertura(mostrar) {
+        const panel = document.getElementById('panelReapertura');
+        panel.hidden = !mostrar;
         document.getElementById('motivoReapertura').value = '';
-        modalReapertura.show();
+        if (mostrar) {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            document.getElementById('motivoReapertura').focus();
+        }
     }
 
     async function enviarSolicitudReapertura() {
@@ -603,7 +612,7 @@
             const json = await res.json();
             showAlert(json.message, json.success ? 'success' : 'error');
             if (json.success) {
-                modalReapertura.hide();
+                mostrarPanelReapertura(false);
                 abrirComprobacion(id);
             }
         } catch (error) {
@@ -729,7 +738,6 @@
     document.addEventListener('DOMContentLoaded', async () => {
         modalViajes = new bootstrap.Modal(document.getElementById('modalViajes'));
         modalComprobacion = new bootstrap.Modal(document.getElementById('modalComprobacion'));
-        modalReapertura = new bootstrap.Modal(document.getElementById('modalReapertura'));
 
         try {
             const res = await fetch('/api/comprobacion-gastos/empleados');
