@@ -329,16 +329,28 @@ router.put('/actualizar-registro-payroll', (req, res) => {
             DESCUENTO_VENTA = ?,
             ABONO_PRESTAMO = ?,
             NET_SALARY = ?
-        WHERE ID_PAYROLL = ?`;
+        WHERE ID_PAYROLL = ? AND ID_DISPERSION IS NULL`;
 
   db.query(queryUpdate, [
     id_pstatus, gross_salary, total_bonuses,
     cashier_discount, discount_loans_absences, interes, ventas, montoabonar, net_salary,
     id_payroll
-  ], (err) => {
+  ], (err, resultado) => {
     if (err) {
       console.error('Error al actualizar nómina:', err);
       return res.status(500).json({ success: false, message: 'Error al actualizar el registro de nómina' });
+    }
+
+    // El ID_DISPERSION IS NULL de arriba es lo que protege al banco: si
+    // se pudiera cambiar el sueldo de alguien a quien ya se le pagó, el
+    // egreso quedaría por un monto que la nómina ya no dice, y la
+    // conciliación no cerraría nunca. Para corregir una nómina pagada
+    // primero hay que cancelar su movimiento en Banco.
+    if (resultado.affectedRows === 0) {
+      return res.status(409).json({
+        success: false,
+        message: 'Ese renglón ya se pagó desde Banco: no se puede modificar.',
+      });
     }
 
     // Aseguramos números válidos para que la resta nunca dé NaN
@@ -400,6 +412,13 @@ router.post('/notificar-pago-masivo', (req, res) => {
 // que el resumen muestre TODOS los folios generados, y se agrega
 // ESTATUS_GENERAL para saber de un vistazo si el folio ya quedó totalmente
 // pagado o todavía tiene registros pendientes de revisión.
+//
+// ESTATUS_GENERAL decía "PAGADA" cuando todos los renglones estaban en
+// ID_PSTATUS = 2, que es APROBADA, no pagada. Mientras la nómina se
+// pagaba por fuera daba igual; ahora que el banco la paga de verdad esa
+// etiqueta contradecía al estado de cuenta: el folio salía "Pagada" aquí
+// y al mismo tiempo pendiente en Pagos por Aplicar. Pagada ahora quiere
+// decir que tiene dispersión, que es el egreso en el banco.
 router.get('/consultar-nomina-historial', (req, res) => {
   const { fechaInicio, fechaFin } = req.query;
 
@@ -410,9 +429,15 @@ router.get('/consultar-nomina-historial', (req, res) => {
             DATE_FORMAT(MAX(p.PERIOD_START), '%Y-%m-%d') AS PERIOD_START,
             DATE_FORMAT(MAX(p.PERIOD_END), '%Y-%m-%d') AS PERIOD_END,
             COUNT(DISTINCT p.ID_EMPLOYEE) AS TOTAL_EMPLEADOS,
-            SUM(p.NET_SALARY) AS MONTO_TOTAL,
-            CASE WHEN SUM(CASE WHEN p.ID_PSTATUS <> 2 THEN 1 ELSE 0 END) = 0
-                 THEN 'PAGADA' ELSE 'GENERADA' END AS ESTATUS_GENERAL
+            -- NET_SALARY es FLOAT: sumarlo directo sacaba totales como
+            -- 142480.8798828125 en pantalla.
+            ROUND(SUM(ROUND(p.NET_SALARY, 2)), 2) AS MONTO_TOTAL,
+            CASE
+                WHEN SUM(p.ID_DISPERSION IS NULL) = 0 THEN 'PAGADA'
+                WHEN SUM(p.ID_DISPERSION IS NOT NULL) > 0 THEN 'PARCIAL'
+                WHEN SUM(p.STATUS_PAYROLL <> 1 OR p.STATUS_PAYROLL IS NULL) = 0 THEN 'AUTORIZADA'
+                ELSE 'GENERADA'
+            END AS ESTATUS_GENERAL
         FROM payroll p
         WHERE 1=1
     `;
@@ -463,10 +488,12 @@ router.post('/actualizar-payroll', (req, res) => {
     return res.status(400).json({ success: false, error: 'No se recibieron registros seleccionados.' });
   }
 
+  // Lo que ya salió del banco no regresa a la bandeja de autorización:
+  // volvería a quedar "pendiente" cuando el dinero ya se fue.
   const sql = `
         UPDATE payroll
         SET STATUS_PAYROLL = 2
-        WHERE ID_PAYROLL IN (?)
+        WHERE ID_PAYROLL IN (?) AND ID_DISPERSION IS NULL
     `;
 
   db.query(sql, [ids], (err, result) => {
@@ -475,7 +502,14 @@ router.post('/actualizar-payroll', (req, res) => {
       return res.status(500).json({ success: false, error: err.message });
     }
 
-    res.json({ success: true, affectedRows: result.affectedRows });
+    const omitidos = ids.length - result.affectedRows;
+    res.json({
+      success: true,
+      affectedRows: result.affectedRows,
+      message: omitidos > 0
+        ? `${result.affectedRows} enviados a autorizar. ${omitidos} ya estaban pagados desde Banco y se omitieron.`
+        : undefined,
+    });
   });
 });
 

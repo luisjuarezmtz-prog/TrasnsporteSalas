@@ -123,10 +123,18 @@
                 container.innerHTML = '';
 
                 datosAgrupados.forEach(item => {
-                    const esPagada = item.estatus_general === 'PAGADA';
-                    const badgeEstado = esPagada
-                        ? `<span class="badge badge-ok">Pagada</span>`
-                        : `<span class="badge badge-warn">Generada</span>`;
+                    // "Pagada" quiere decir que salió del banco, no que
+                    // esté autorizada: el folio autorizado todavía le debe
+                    // dinero a los empleados y se paga en Banco › Pagos por
+                    // Aplicar.
+                    const ESTADOS = {
+                        PAGADA:     ['badge-ok',   'Pagada'],
+                        PARCIAL:    ['badge-warn', 'Pagada en parte'],
+                        AUTORIZADA: ['badge-info', 'Autorizada · por pagar'],
+                        GENERADA:   ['badge-warn', 'Generada'],
+                    };
+                    const [clase, texto] = ESTADOS[item.estatus_general] || ESTADOS.GENERADA;
+                    const badgeEstado = `<span class="badge ${clase}">${texto}</span>`;
 
                     const fila = `
                         <tr>

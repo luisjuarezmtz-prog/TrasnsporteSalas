@@ -51,6 +51,7 @@
                 <option value="PAGO_PROVEEDOR">Pago a proveedores (SP-)</option>
                 <option value="PAGO_RECURRENTE">Pagos recurrentes</option>
                 <option value="MANTENIMIENTO">Mantenimientos y gestorías (OC-)</option>
+                <option value="NOMINA">Nómina</option>
             </select>
         </div>
         <div class="field">
@@ -320,6 +321,16 @@
         window.location.href = `/api/banco/por-cobrar?${params}`;
     }
 
+    // La nómina de un folio se paga por los empleados que ya están
+    // autorizados. Si al folio le faltan autorizaciones hay que decirlo:
+    // el importe en pantalla NO es toda la nómina del periodo.
+    function textoCobertura(p) {
+        if (!p.NUM_EMPLEADOS) return '';
+        return p.EMPLEADOS_FOLIO > p.NUM_EMPLEADOS
+            ? `${p.NUM_EMPLEADOS} de ${p.EMPLEADOS_FOLIO} autorizados`
+            : 'Todos autorizados';
+    }
+
     // ────────────────────── SELECCIÓN ──────────────────────
     const porLlave = new Map();
     const llaveDe = (p) => `${p.ORIGEN}#${p.ID_ORIGEN}`;
@@ -368,7 +379,7 @@
         document.getElementById('textoSeleccion').textContent =
             `${filas.length} orden(es) · ${formatMoney(total)}`;
         document.getElementById('detalleSeleccion').textContent =
-            `${beneficiarios.size} proveedor(es): ${[...beneficiarios].join(', ')}`;
+            `${beneficiarios.size} beneficiario(s): ${[...beneficiarios].join(', ')}`;
     }
 
     // ────────────────────── PAGO MIXTO ──────────────────────
@@ -390,10 +401,12 @@
                     ${f.DE_CUANTOS > 1 ? `<span class="hint" style="display:block;font-weight:400;">Pago ${f.NUMERO} de ${f.DE_CUANTOS}</span>` : ''}
                     <span class="hint" style="display:block;font-weight:400;">${formatoFecha(f.FECHA)}</span></td>
                 <td>${escapeHtml(f.BENEFICIARIO)}</td>
-                <td><select data-llave="${escapeHtml(llaveDe(f))}" class="destino-mixto">
-                    ${(f.CUENTAS || []).map(c =>
-                        `<option value="${c.ID_CUENTA}">${escapeHtml(c.TIPO_CUENTA)} · ${escapeHtml(c.BANCO_NAME)} · ${escapeHtml(c.CLABE || c.NUMERO_CUENTA || 'sin número')}</option>`).join('')}
-                </select></td>
+                <td>${!f.REQUIERE_CUENTA
+                    ? '<span class="hint">Dispersión a los empleados</span>'
+                    : `<select data-llave="${escapeHtml(llaveDe(f))}" class="destino-mixto">
+                        ${(f.CUENTAS || []).map(c =>
+                            `<option value="${c.ID_CUENTA}">${escapeHtml(c.TIPO_CUENTA)} · ${escapeHtml(c.BANCO_NAME)} · ${escapeHtml(c.CLABE || c.NUMERO_CUENTA || 'sin número')}</option>`).join('')}
+                       </select>`}</td>
                 <td class="text-right" style="font-weight:700;">${formatMoney(f.MONTO)}</td>`;
             tbody.appendChild(tr);
         });
@@ -425,7 +438,9 @@
         datos.append('partidas', JSON.stringify(filas.map(f => ({
             origen: f.ORIGEN,
             id: f.ID_ORIGEN,
-            idCuentaDestino: destinos.get(llaveDe(f)),
+            // La nómina no trae selector: mandar un destino vacío haría
+            // que el servidor lo tomara por una cuenta que no existe.
+            ...(destinos.has(llaveDe(f)) ? { idCuentaDestino: destinos.get(llaveDe(f)) } : {}),
         }))));
         const archivo = document.getElementById('mComprobante').files[0];
         if (archivo) datos.append('comprobante', archivo);
@@ -495,11 +510,13 @@
                         ${p.VENCIDA ? '<span class="badge badge-bad" style="display:block;width:fit-content;margin-top:3px;">Vencido</span>'
                         : p.POR_VENCER ? '<span class="hint" style="display:block;">Aún no vence</span>' : ''}</td>
                     <td>${escapeHtml(p.BENEFICIARIO)}
-                        ${p.SIN_CUENTA
+                        ${!p.REQUIERE_CUENTA
+                            ? `<span class="hint" style="display:block;">${textoCobertura(p)}</span>`
+                            : p.SIN_CUENTA
                             ? '<span class="badge badge-bad" style="display:block;width:fit-content;margin-top:3px;">Sin cuenta</span>'
                             : `<span class="hint" style="display:block;">${p.CUENTAS.length} cuenta(s)</span>`}</td>
                     <td>${escapeHtml(p.DESCRIPCION || '—')}
-                        <span class="hint" style="display:block;">Autorizó ${escapeHtml(p.AUTORIZADA_POR || '—')}</span></td>
+                        ${p.AUTORIZADA_POR ? `<span class="hint" style="display:block;">Autorizó ${escapeHtml(p.AUTORIZADA_POR)}</span>` : ''}</td>
                     <td>${p.OC_FILE_PATH
                         ? `<a class="link-ver" href="/${escapeHtml(p.OC_FILE_PATH)}" target="_blank">📄 ${escapeHtml(p.NUMERO_OC || 'Ver OC')}</a>`
                         : `<span style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(p.NUMERO_OC || '—')}</span>`}</td>
@@ -584,8 +601,9 @@
         // Si no tiene cuentas no se debió poder abrir este modal, pero
         // se vuelve a revisar por si la lista quedó vieja en pantalla.
         const cuentas = esPago ? (fila.CUENTAS || []) : [];
-        document.getElementById('campoDestino').hidden = !esPago;
-        if (esPago) {
+        const pideDestino = esPago && fila.REQUIERE_CUENTA;
+        document.getElementById('campoDestino').hidden = !pideDestino;
+        if (pideDestino) {
             if (cuentas.length === 0) {
                 showAlert('Ese proveedor no tiene cuenta bancaria registrada. Captúrasela en Proveedores.', 'error');
                 return;
@@ -598,6 +616,7 @@
             ? `<div><b>${escapeHtml(fila.FOLIO || '')}</b> — ${escapeHtml(fila.BENEFICIARIO)}</div>
                <div>${escapeHtml(fila.DESCRIPCION || '')}</div>
                ${fila.DE_CUANTOS > 1 ? `<div>Exhibición <b>${fila.NUMERO} de ${fila.DE_CUANTOS}</b>, programada el ${formatoFecha(fila.FECHA)}</div>` : ''}
+               ${!fila.REQUIERE_CUENTA ? `<div>Va a las cuentas de los empleados, no a una sola cuenta. ${escapeHtml(textoCobertura(fila))}.</div>` : ''}
                <div>Sale del banco: <b style="color:var(--bad);">${formatMoney(fila.MONTO)}</b></div>`
             : `<div><b>${escapeHtml(fila.FOLIO)}</b></div>
                <div>Entra al banco: <b style="color:var(--ok);">${formatMoney(fila.TOTAL_FACTURA)}</b></div>`;
@@ -616,13 +635,15 @@
         datos.append('referencia', document.getElementById('aReferencia').value);
         datos.append('usuario', usuario());
         if (esCobro) datos.append('monto', document.getElementById('aMonto').value);
-        else datos.append('idCuentaDestino', document.getElementById('aCuentaDestino').value);
+        else if (!document.getElementById('campoDestino').hidden) {
+            datos.append('idCuentaDestino', document.getElementById('aCuentaDestino').value);
+        }
         const archivo = document.getElementById('aComprobante').files[0];
         if (archivo) datos.append('comprobante', archivo);
 
         const url = esCobro
             ? `/api/banco/por-cobrar/${id}/cobrar`
-            : `/api/banco/por-pagar/${origen}/${id}/pagar`;
+            : `/api/banco/por-pagar/${origen}/${encodeURIComponent(id)}/pagar`;
 
         try {
             const json = await (await fetch(url, { method: 'POST', body: datos })).json();

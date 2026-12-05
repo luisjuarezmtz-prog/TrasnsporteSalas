@@ -50,10 +50,15 @@ const almacen = multer({
 const subirComprobante = recibirArchivo(almacen.single('comprobante'), TOPE_MB);
 
 const TIPOS = ['INGRESO', 'EGRESO'];
-const ORIGENES = ['MANUAL', 'PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO', 'FACTURA_CXC'];
+const ORIGENES = ['MANUAL', 'PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO', 'NOMINA', 'FACTURA_CXC'];
 
 // Lo que se puede pagar desde Pagos por Aplicar.
-const ORIGENES_PAGO = ['PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO'];
+const ORIGENES_PAGO = ['PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO', 'NOMINA'];
+
+// Un pago a proveedor va a UNA cuenta y por eso se le exige; la nomina
+// es una dispersion a las cuentas de todos los empleados y no hay una
+// sola cuenta destino que escribir.
+const EXIGEN_CUENTA_DESTINO = ['PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO'];
 
 // Tope de órdenes en una sola dispersión. No es una regla del banco: es
 // para que un error de selección no se convierta en cien movimientos.
@@ -64,6 +69,7 @@ const ETIQUETA_ORIGEN = {
   PAGO_PROVEEDOR: 'Pago a proveedor',
   PAGO_RECURRENTE: 'Pago recurrente',
   MANTENIMIENTO: 'Mantenimiento / gestoría',
+  NOMINA: 'Nómina',
   FACTURA_CXC: 'Cobro de factura',
 };
 
@@ -411,7 +417,43 @@ router.get('/banco/por-pagar', async (req, res) => {
     const desde = String(req.query.desde || '').trim();
     const hasta = String(req.query.hasta || '').trim();
 
-    const crudos = [...proveedores, ...mantenimientos]
+    // La nomina autorizada, agrupada por folio: al banco se le manda UNA
+    // dispersion por periodo, no una transferencia por empleado.
+    //
+    // Se paga lo que esta autorizado (STATUS_PAYROLL = 1) y todavia no
+    // tiene dispersion. Un folio puede traer empleados autorizados y
+    // otros no: en ese caso el renglon vale solo por los autorizados y
+    // el folio vuelve a aparecer por la diferencia cuando autoricen al
+    // resto. Esperar el folio completo dejaria la nomina trabada por un
+    // empleado pendiente.
+    const [nominas] = await dbPromesa.query(
+      `SELECT 'NOMINA' AS ORIGEN, p.FOLIO AS ID_ORIGEN, p.FOLIO,
+              NULL AS ID_PROVEEDOR,
+              CONCAT('Nómina · ', COUNT(*), ' empleado', IF(COUNT(*) = 1, '', 's')) AS BENEFICIARIO,
+              CONCAT('Dispersión de nómina del ',
+                     DATE_FORMAT(MIN(p.PERIOD_START), '%d/%m/%Y'), ' al ',
+                     DATE_FORMAT(MAX(p.PERIOD_END), '%d/%m/%Y')) AS DESCRIPCION,
+              -- NET_SALARY es FLOAT (viene de antes) y un SUM directo saca
+              -- cosas como 102895.85009765625. Se redondea cada sueldo y
+              -- luego se suma, igual que hace aplicarUnPago en centavos,
+              -- para que la pantalla y el movimiento del banco coincidan
+              -- al centavo. Cambiar la columna a DECIMAL toca los 245
+              -- renglones reales y todas las pantallas de nómina: es otra
+              -- adecuación, no esta.
+              ROUND(SUM(ROUND(p.NET_SALARY, 2)), 2) AS MONTO,
+              NULL AS NUMERO_OC, NULL AS OC_FILE_PATH,
+              MAX(p.PAYMENT_DATE) AS FECHA,
+              NULL AS AUTORIZADA_POR, 1 AS NUMERO, 1 AS DE_CUANTOS,
+              COUNT(*) AS NUM_EMPLEADOS,
+              (SELECT COUNT(*) FROM payroll t WHERE t.FOLIO = p.FOLIO) AS EMPLEADOS_FOLIO
+         FROM payroll p
+        WHERE p.STATUS_PAYROLL = 1
+          AND p.ID_DISPERSION IS NULL
+        GROUP BY p.FOLIO
+       HAVING ROUND(SUM(ROUND(p.NET_SALARY, 2)), 2) > 0`
+    );
+
+    const crudos = [...proveedores, ...mantenimientos, ...nominas]
       .filter(f => !req.query.origen || f.ORIGEN === String(req.query.origen).toUpperCase())
       .filter(f => {
         const fecha = aISO(f.FECHA);
@@ -447,6 +489,7 @@ router.get('/banco/por-pagar', async (req, res) => {
       .map(f => {
         const cuentas = porProveedor.get(f.ID_PROVEEDOR) || [];
         const fecha = aISO(f.FECHA);
+        const exigeCuenta = EXIGEN_CUENTA_DESTINO.includes(f.ORIGEN);
         return {
           ...f,
           FECHA: fecha,
@@ -454,7 +497,11 @@ router.get('/banco/por-pagar', async (req, res) => {
           VENCIDA: Boolean(fecha) && fecha < hoy,
           POR_VENCER: Boolean(fecha) && fecha > hoy,
           CUENTAS: cuentas,
-          SIN_CUENTA: cuentas.length === 0,
+          REQUIERE_CUENTA: exigeCuenta,
+          // Sin cuenta destino solo bloquea a quien sí la necesita: si
+          // no, la nómina saldría marcada "SIN CUENTA" y sin poder
+          // pagarse nunca, porque ningún proveedor la respalda.
+          SIN_CUENTA: exigeCuenta && cuentas.length === 0,
         };
       })
       .sort((a, b) => String(a.FECHA).localeCompare(String(b.FECHA)) || a.NUMERO - b.NUMERO);
@@ -503,6 +550,10 @@ async function aplicarUnPago(conexion, d) {
   let monto;
   let idProveedor = null;
   let folio = '';
+  // Casi siempre el movimiento apunta al id que llegó. La nómina es la
+  // excepción: llega el folio (texto) y el movimiento tiene que apuntar
+  // a la dispersión que se crea aquí, porque ID_ORIGEN es entero.
+  let idOrigen = id;
   // Lo que hay que hacer DESPUÉS de insertar el movimiento. El
   // recurrente solo se cierra cuando ya no le queda ninguna fecha
   // pendiente, y eso no se puede saber antes de insertar esta.
@@ -549,6 +600,76 @@ async function aplicarUnPago(conexion, d) {
         [usuario, fecha, referencia.slice(0, 100), f.ID_PAGO]
       );
       return `Último pago de ${f.FOLIO} aplicado: la solicitud queda pagada por completo.`;
+    };
+  } else if (origen === 'NOMINA') {
+    // Aquí el "id" es el FOLIO de la nómina.
+    //
+    // El FOR UPDATE sobre los renglones autorizados es lo que impide el
+    // doble pago: el UNIQUE (ORIGEN, ID_ORIGEN) no sirve de candado
+    // porque cada intento crearía una dispersión nueva con otro id. Si
+    // dos personas le dan al mismo tiempo, la segunda espera el lock y
+    // al entrar ya no encuentra renglones sin dispersión.
+    const folioNomina = String(id || '').trim();
+    const [renglones] = await conexion.query(
+      `SELECT ID_PAYROLL, NET_SALARY, PERIOD_START, PERIOD_END
+         FROM payroll
+        WHERE FOLIO = ? AND STATUS_PAYROLL = 1 AND ID_DISPERSION IS NULL
+        FOR UPDATE`,
+      [folioNomina]
+    );
+
+    if (renglones.length === 0) {
+      // Dos motivos muy distintos y conviene distinguirlos: o el folio
+      // no existe, o ya se pagó, o le falta autorización.
+      const [[resumen]] = await conexion.query(
+        `SELECT COUNT(*) AS total,
+                SUM(ID_DISPERSION IS NOT NULL) AS pagados,
+                SUM(STATUS_PAYROLL <> 1 OR STATUS_PAYROLL IS NULL) AS sinAutorizar
+           FROM payroll WHERE FOLIO = ?`,
+        [folioNomina]
+      );
+      if (!resumen || resumen.total === 0) {
+        throw new ErrorDePago('Esa nómina no existe.', { estado: 404 });
+      }
+      if (Number(resumen.sinAutorizar) === Number(resumen.total)) {
+        throw new ErrorDePago(`La nómina ${folioNomina} todavía no está autorizada.`);
+      }
+      throw new ErrorDePago(`La nómina ${folioNomina} ya se pagó.`);
+    }
+
+    folio = folioNomina;
+    monto = aPesos(renglones.reduce((a, r) => a + aCentavos(r.NET_SALARY), 0));
+
+    const [disp] = await conexion.query(
+      `INSERT INTO nomina_dispersiones
+         (FOLIO, NUM_EMPLEADOS, MONTO, FECHA_PAGO, REFERENCIA, USUARIO)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [folioNomina, renglones.length, monto, fecha, referencia.slice(0, 100), usuario]
+    );
+    idOrigen = disp.insertId;
+
+    // Se marcan por id y no por folio: si alguien autoriza a otro
+    // empleado mientras esto corre, ese renglón no debe quedar marcado
+    // como pagado por una dispersión que no lo incluyó.
+    await conexion.query(
+      'UPDATE payroll SET ID_DISPERSION = ? WHERE ID_PAYROLL IN (?)',
+      [idOrigen, renglones.map(r => r.ID_PAYROLL)]
+    );
+
+    concepto = `${folioNomina} · Nómina · ${renglones.length} empleado` +
+               `${renglones.length === 1 ? '' : 's'}`;
+
+    alTerminar = async () => {
+      const [[{ faltan }]] = await conexion.query(
+        `SELECT COUNT(*) AS faltan FROM payroll
+          WHERE FOLIO = ? AND ID_DISPERSION IS NULL`,
+        [folioNomina]
+      );
+      const base = `Nómina ${folioNomina} pagada: ${renglones.length} empleado` +
+                   `${renglones.length === 1 ? '' : 's'}.`;
+      return faltan > 0
+        ? `${base} Quedan ${faltan} sin autorizar, que no entraron en esta dispersión.`
+        : base;
     };
   } else if (origen === 'PAGO_PROVEEDOR') {
     const [[p]] = await conexion.query(
@@ -615,25 +736,32 @@ async function aplicarUnPago(conexion, d) {
   // Se valida aquí, aunque la pantalla ya lo haya revisado: quien pega
   // la petición a mano se salta la pantalla, no esto. Como todo va en
   // una transacción, los UPDATE de arriba se deshacen al lanzar.
-  const cuentas = await cuentasDelProveedor(conexion, idProveedor);
-  if (cuentas.length === 0) {
-    throw new ErrorDePago(
-      `El proveedor de ${folio} no tiene ninguna cuenta bancaria registrada. Captúrasela en Proveedores y vuelve a intentar.`,
-      { sinCuenta: true }
-    );
-  }
+  //
+  // La nómina no pasa por aquí: va a las cuentas de todos los empleados
+  // y no hay una sola cuenta que anotar. Queda con CUENTA_DESTINO nula y
+  // el detalle de a quién se le pagó vive en la dispersión.
+  let elegida = null;
+  if (EXIGEN_CUENTA_DESTINO.includes(origen)) {
+    const cuentas = await cuentasDelProveedor(conexion, idProveedor);
+    if (cuentas.length === 0) {
+      throw new ErrorDePago(
+        `El proveedor de ${folio} no tiene ninguna cuenta bancaria registrada. Captúrasela en Proveedores y vuelve a intentar.`,
+        { sinCuenta: true }
+      );
+    }
 
-  // Con una sola cuenta no hay nada que elegir y se toma esa; con
-  // varias, la pantalla manda cuál. Una cuenta que no sea de ese
-  // proveedor se rechaza: el id viaja por la petición.
-  const elegida = d.idCuentaDestino
-    ? cuentas.find(c => String(c.ID_CUENTA) === String(d.idCuentaDestino))
-    : (cuentas.length === 1 ? cuentas[0] : null);
+    // Con una sola cuenta no hay nada que elegir y se toma esa; con
+    // varias, la pantalla manda cuál. Una cuenta que no sea de ese
+    // proveedor se rechaza: el id viaja por la petición.
+    elegida = d.idCuentaDestino
+      ? cuentas.find(c => String(c.ID_CUENTA) === String(d.idCuentaDestino))
+      : (cuentas.length === 1 ? cuentas[0] : null);
 
-  if (!elegida) {
-    throw new ErrorDePago(d.idCuentaDestino
-      ? `La cuenta destino que se mandó para ${folio} no es de ese proveedor.`
-      : `Elige a cuál de las cuentas del proveedor se le deposita ${folio}.`);
+    if (!elegida) {
+      throw new ErrorDePago(d.idCuentaDestino
+        ? `La cuenta destino que se mandó para ${folio} no es de ese proveedor.`
+        : `Elige a cuál de las cuentas del proveedor se le deposita ${folio}.`);
+    }
   }
 
   // El UNIQUE de (ORIGEN, ID_ORIGEN) es lo que de verdad impide el doble
@@ -645,7 +773,9 @@ async function aplicarUnPago(conexion, d) {
      VALUES (?, ?, 'EGRESO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       idCuenta, fecha, concepto.slice(0, 255), monto, referencia.slice(0, 100), folioLote || null,
-      origen, id, elegida.ID_CUENTA, etiquetaCuenta(elegida),
+      origen, idOrigen,
+      elegida ? elegida.ID_CUENTA : null,
+      elegida ? etiquetaCuenta(elegida) : null,
       rutaArchivo, nombreArchivo, usuario,
     ]
   );
@@ -655,7 +785,7 @@ async function aplicarUnPago(conexion, d) {
   return {
     folio,
     monto: Number(monto),
-    cuenta: etiquetaCuenta(elegida),
+    cuenta: elegida ? etiquetaCuenta(elegida) : null,
     mensaje: cierre || `Pago de ${folio} aplicado.`,
   };
 }
@@ -714,7 +844,10 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
       archivo: req.file ? { ruta: `uploads/banco/${req.file.filename}`, nombre: req.file.originalname } : null,
     });
     await conexion.commit();
-    res.json({ success: true, message: `${r.mensaje} Depósito a ${r.cuenta}.` });
+    res.json({
+      success: true,
+      message: r.cuenta ? `${r.mensaje} Depósito a ${r.cuenta}.` : r.mensaje,
+    });
   } catch (err) {
     await conexion.rollback();
     return respuestaDeError(res, err, limpiar);
@@ -795,13 +928,13 @@ router.post('/banco/por-pagar/lote', subirComprobante, async (req, res) => {
     await conexion.commit();
 
     const total = aplicados.reduce((a, r) => a + aCentavos(r.monto), 0);
-    const destinos = new Set(aplicados.map(r => r.cuenta));
+    const destinos = new Set(aplicados.map(r => r.cuenta).filter(Boolean));
+    const aCuentas = destinos.size ? ` a ${destinos.size} cuenta(s) de proveedor` : '';
     res.json({
       success: true,
       folioLote,
-      message: `${folioLote}: ${aplicados.length} órdenes pagadas por ${aPesos(total).toFixed(2)} ` +
-               `a ${destinos.size} cuenta(s) de proveedor.`,
-      detalle: aplicados.map(r => `${r.folio} · ${r.cuenta}`),
+      message: `${folioLote}: ${aplicados.length} órdenes pagadas por ${aPesos(total).toFixed(2)}${aCuentas}.`,
+      detalle: aplicados.map(r => `${r.folio}${r.cuenta ? ` · ${r.cuenta}` : ''}`),
     });
   } catch (err) {
     await conexion.rollback();
@@ -1056,7 +1189,9 @@ async function exportarPorPagar(res, periodo, data, totales) {
       f.BENEFICIARIO,
       // Con varias cuentas no se puede adelantar cuál se va a usar; se
       // ponen todas para que quien revisa sepa qué opciones hay.
-      (f.CUENTAS || []).map(c => `${c.BANCO_NAME} ${c.CLABE || c.NUMERO_CUENTA || 's/n'}`.trim()).join(' / ') || 'Sin cuenta registrada',
+      !f.REQUIERE_CUENTA
+        ? 'Dispersión a los empleados'
+        : (f.CUENTAS || []).map(c => `${c.BANCO_NAME} ${c.CLABE || c.NUMERO_CUENTA || 's/n'}`.trim()).join(' / ') || 'Sin cuenta registrada',
       f.DESCRIPCION || '',
       f.NUMERO_OC || '',
       f.AUTORIZADA_POR || '',
