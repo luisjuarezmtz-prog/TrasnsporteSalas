@@ -11,3 +11,7 @@ DB_SALAS*.sql
 
 # Configuración local de herramientas
 .claude.json
+
+# Credenciales de produccion para tareas de despliegue. Nunca al repo.
+.env.*
+!.env.example
