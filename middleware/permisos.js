@@ -416,7 +416,10 @@ async function requierePermiso(req, res, next) {
   try {
     const permitidos = await modulosDelRol(idRole);
     if (entrada.modulos.some(m => permitidos.has(m))) return next();
-    console.warn('[permisos] %s (rol %s) intento %s %s', req.sesion.username, idRole, req.method, req.path);
+    // Se arma la cadena completa en vez de usar %s: el visor de logs del
+    // servidor no interpreta el formato de printf y la linea saldria con
+    // los %s literales. Una bitacora de seguridad tiene que leerse.
+    console.warn('[permisos] ' + req.sesion.username + ' (rol ' + idRole + ') intento ' + req.method + ' ' + req.path);
     return res.status(403).json({ success: false, sinPermiso: true, message: 'Tu rol no tiene acceso a esta seccion.' });
   } catch (error) {
     // Si la base falla se niega. Dejar pasar ante un error de consulta
@@ -461,10 +464,10 @@ function revisarCobertura(app) {
     if (!buscar(r.metodo, r.ruta.replace(/:[A-Za-z_]\w*/g, 'x'))) faltantes.push(r.metodo + ' ' + r.ruta);
   }
   if (faltantes.length) {
-    console.warn('[permisos] %d endpoints SIN declarar (responderan 403):', faltantes.length);
+    console.warn('[permisos] ' + faltantes.length + ' endpoints SIN declarar (responderan 403):');
     for (const f of faltantes) console.warn('           ' + f);
   } else {
-    console.log('[permisos] %d endpoints declarados, ninguno sin cubrir', MAPA.length);
+    console.log('[permisos] ' + MAPA.length + ' endpoints declarados, ninguno sin cubrir');
   }
   return faltantes;
 }
