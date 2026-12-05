@@ -5,22 +5,73 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const { cargarSesion, requiereSesion, requierePagina } = require('./middleware/sesion');
 
 const app = express();
 
+// En producción la app vive detrás del proxy de Hostinger. Sin esto,
+// req.secure siempre sería false y la cookie de sesión nunca llevaría el
+// atributo Secure.
+app.set('trust proxy', 1);
+
+// CORS sin credenciales a propósito: así el navegador NO manda la cookie
+// de sesión en peticiones que vengan de otro sitio. Es la primera
+// defensa contra que una página ajena llame a esta API por ti.
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
+
+// Identifica al usuario en cada petición (deja req.sesion). No bloquea:
+// de eso se encargan los guardias de abajo.
+app.use(cargarSesion);
+
+// ── Quién puede ver qué ───────────────────────────────────────────────────
+// index.html es el login y tiene que ser público. El resto de las
+// páginas exigen sesión. Los archivos de apoyo (css/, js/, imagenes/)
+// se dejan abiertos: no contienen datos, y el login los necesita.
+app.get('/', (req, res, next) => {
+  // Si ya iniciaste sesión, no tiene caso volver a ver el login.
+  if (req.sesion) return res.redirect('/dashboard.html');
+  next();
+});
+
+// La ruta se normaliza antes de decidir. req.path llega SIN decodificar,
+// pero express.static sí decodifica: sin esto, pedir /dashboard%2Ehtml
+// se saltaba el guardia y el archivo se servía igual. Y se pasa a
+// minúsculas porque en Windows el sistema de archivos no distingue
+// mayúsculas, así que /DASHBOARD.HTML también se serviría.
+function rutaNormalizada(req) {
+  try { return decodeURIComponent(req.path).toLowerCase(); }
+  catch { return req.path.toLowerCase(); }
+}
+
+app.use((req, res, next) => {
+  const ruta = rutaNormalizada(req);
+  if (!ruta.endsWith('.html')) return next();
+  if (ruta === '/index.html') return next();
+  return requierePagina(req, res, next);
+});
 
 // Solo se sirve la carpeta public/ (HTML, CSS, JS del cliente e imágenes).
 // El código del servidor (config/, routes/, .env) ya NO es accesible por HTTP.
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Archivos subidos (tarjetas de circulación, etc.)
+// Archivos subidos (tarjetas de circulación, etc.). Son documentos de la
+// empresa: exigen sesión igual que cualquier otro dato.
 const { UPLOADS_DIR } = require('./routes/checks');
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/uploads', requiereSesion, express.static(UPLOADS_DIR));
+
+// ── Rutas públicas de la API ──────────────────────────────────────────────
+// Login, logout y "quién soy". Son las únicas que se pueden llamar sin
+// haber iniciado sesión; todo lo demás pasa por el guardia de abajo.
+app.use('/api', require('./routes/auth'));
+
+// ── A partir de aquí, TODO /api exige sesión ──────────────────────────────
+// Es una sola línea y cubre los 211 endpoints. Importa que esté antes de
+// los `app.use` que siguen: si mañana se agrega una ruta nueva, queda
+// protegida sola, sin que nadie tenga que acordarse de hacerlo.
+app.use('/api', requiereSesion);
 
 // ── Rutas de la API, agrupadas por dominio ────────────────────────────────
-app.use('/api', require('./routes/auth'));
 app.use('/api', require('./routes/catalogos'));
 app.use('/api', require('./routes/empleados'));
 app.use('/api', require('./routes/personalExterno'));
@@ -49,7 +100,7 @@ app.use('/api', require('./routes/banco'));
 app.use('/api', require('./routes/checks').router);
 
 // Ruta heredada que el frontend original llama sin el prefijo /api
-app.use('/', require('./routes/nomina').rootRouter);
+app.use('/', requiereSesion, require('./routes/nomina').rootRouter);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`🚀 Servidor activo en http://localhost:${PORT}`));

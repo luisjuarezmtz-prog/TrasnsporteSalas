@@ -219,10 +219,23 @@ router.put('/permisos-submodulos/:idRole', (req, res) => {
 // devolviendo todos los módulos, igual que el comportamiento histórico
 // del sistema para cualquier rol que no fuera el 6.
 router.get('/mis-permisos', (req, res) => {
-  const idRole = req.query.rol;
+  // El rol se toma de la SESIÓN, nunca del query string. Antes llegaba
+  // como ?rol=N desde localStorage, así que cualquiera podía pedir los
+  // permisos de otro rol (y el dashboard le pintaba ese menú) con solo
+  // editar la URL. Ahora lo decide el servidor.
+  const idRole = req.sesion ? req.sesion.idRole : null;
 
   if (!idRole) {
-    return res.status(400).json({ success: false, message: 'Falta el parámetro rol.' });
+    // Usuario sin rol asignado en dw_employees. Se mantiene el
+    // comportamiento histórico de no ocultar nada; queda pendiente
+    // decidir si debería ser al revés (fail-closed).
+    return db.query('SELECT MODULE_KEY FROM c_system_modules', (errA, rowsA) => {
+      if (errA) return res.status(500).json({ success: false, message: 'Error del servidor.' });
+      db.query('SELECT SUBMODULE_KEY FROM c_system_submodules', (errB, rowsB) => {
+        if (errB) return res.status(500).json({ success: false, message: 'Error del servidor.' });
+        res.json({ success: true, modulos: rowsA.map(r => r.MODULE_KEY), submodulos: rowsB.map(r => r.SUBMODULE_KEY) });
+      });
+    });
   }
 
   db.query('SELECT 1 FROM c_roles WHERE ID_ROLE = ?', [idRole], (err, existe) => {

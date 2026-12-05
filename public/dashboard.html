@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+    <script src="js/sesion.js"></script>
     <script src="js/theme.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -256,12 +257,11 @@
         // consultan en la base de datos (tablas c_roles / c_system_modules /
         // role_module_permissions, administrables desde usuarios.html) y se
         // aplican dinámicamente a cualquier grupo del menú.
-        const userRol = localStorage.getItem('rol');
-
+        // El rol ya NO se manda desde aquí: el servidor lo saca de la sesión.
+        // Antes iba como ?rol= leído de localStorage, así que bastaba con
+        // editarlo en la consola para pintarse el menú de otro rol.
         function aplicarPermisosMenu() {
-            if (!userRol) return; // sin rol guardado: no se oculta nada por seguridad de UX
-
-            fetch(`/api/mis-permisos?rol=${encodeURIComponent(userRol)}`)
+            fetch('/api/mis-permisos')
                 .then(res => res.json())
                 .then(data => {
                     if (!data.success) return;
@@ -333,9 +333,10 @@
 
         document.getElementById('userName').innerText = localStorage.getItem('username') || 'Invitado';
 
+        // Cierra la sesión en el servidor (borra el registro y la cookie).
+        // Limpiar localStorage ya no basta: la cookie seguiría viva.
         function logout() {
-            localStorage.clear();
-            window.location.href = 'index.html';
+            window.cerrarSesion();
         }
     </script>
 
