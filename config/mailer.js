@@ -5,11 +5,11 @@ require('dotenv').config();
 const nodemailer = require('nodemailer');
 
 // En producción no se puede usar Gmail (bloqueado/no disponible), así
-// que ahí se usa el SMTP de Hostinger con la cuenta admin@transportesalas.net.
+// que ahí se usa el SMTP de Hostinger con admin@transportesalas.com.mx.
 // En desarrollo se sigue usando Gmail con la cuenta de siempre
 // (admintransportesalas@gmail.com). Se controla con MAIL_TRANSPORT en
 // el .env de cada ambiente:
-//   MAIL_TRANSPORT=smtp   -> SMTP genérico (MAIL_HOST/MAIL_PORT/MAIL_SECURE) + admin@transportesalas.net (producción, Hostinger)
+//   MAIL_TRANSPORT=smtp   -> SMTP genérico (MAIL_HOST/MAIL_PORT/MAIL_SECURE) + admin@transportesalas.com.mx (producción, Hostinger)
 //   MAIL_TRANSPORT=local  -> localhost:25 (solo si el host permite correr un relay propio)
 //   (sin definir, o cualquier otro valor) -> Gmail + admintransportesalas@gmail.com (desarrollo)
 const usarSmtpGenerico = process.env.MAIL_TRANSPORT === 'smtp';
@@ -18,7 +18,13 @@ const usarSmtpLocal = process.env.MAIL_TRANSPORT === 'local';
 // Cuenta de correo "oficial" del sistema para esta ejecución: distinta
 // según el ambiente, salvo que se sobreescriba explícitamente con
 // MAIL_USER en el .env.
-const CORREO_ADMIN = process.env.MAIL_USER || ((usarSmtpGenerico || usarSmtpLocal) ? 'admin@transportesalas.net' : 'admintransportesalas@gmail.com');
+//
+// El respaldo es .com.mx, NO .net. El dominio .net existe pero su correo
+// vive fuera de Hostinger (en GoDaddy), asi que smtp.hostinger.com no
+// puede autenticarlo: si MAIL_USER se llegara a perder, el respaldo .net
+// hacia que todo el correo fallara con un 535 dificil de rastrear. El
+// unico buzon que existe en esta cuenta es admin@transportesalas.com.mx.
+const CORREO_ADMIN = process.env.MAIL_USER || ((usarSmtpGenerico || usarSmtpLocal) ? 'admin@transportesalas.com.mx' : 'admintransportesalas@gmail.com');
 
 let transporter;
 if (usarSmtpGenerico) {
