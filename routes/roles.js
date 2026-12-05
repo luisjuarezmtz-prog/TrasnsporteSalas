@@ -9,6 +9,7 @@
 const express = require('express');
 const router = express.Router();
 const { db } = require('../config/db');
+const { olvidar } = require('../middleware/permisos');
 
 // --- CATÁLOGO DE ROLES ---
 // NOTA: la columna de nombre en c_roles se llama ROL_NAME (no
@@ -163,6 +164,10 @@ router.put('/permisos/:idRole', (req, res) => {
       console.error('Error al guardar permisos del rol:', err);
       return res.status(500).json({ success: false, message: 'Error al guardar los permisos.' });
     }
+    // El guardia de /api guarda los permisos del rol 60 segundos en
+    // memoria. Sin esto, quitarle un modulo a un rol tardaria hasta un
+    // minuto en surtir efecto en la API.
+    olvidar(idRole);
     res.json({ success: true, message: 'Permisos actualizados correctamente.' });
   });
 });
@@ -209,6 +214,7 @@ router.put('/permisos-submodulos/:idRole', (req, res) => {
       console.error('Error al guardar permisos de submódulos:', err);
       return res.status(500).json({ success: false, message: 'Error al guardar los permisos.' });
     }
+    olvidar(idRole);
     res.json({ success: true, message: 'Permisos actualizados correctamente.' });
   });
 });

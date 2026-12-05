@@ -260,10 +260,17 @@
         // El rol ya NO se manda desde aquí: el servidor lo saca de la sesión.
         // Antes iba como ?rol= leído de localStorage, así que bastaba con
         // editarlo en la consola para pintarse el menú de otro rol.
+        // Se pide una sola vez y se guarda la promesa: el resumen general
+        // tambien la necesita para no pedirle al servidor datos que su rol
+        // no puede ver (seria un 403 anunciado, y ensucia la bitacora).
+        const permisosListos = fetch('/api/mis-permisos')
+            .then(res => res.json())
+            .catch(err => { console.error('Error al consultar permisos del rol:', err); return null; });
+
         function aplicarPermisosMenu() {
-            fetch('/api/mis-permisos')
-                .then(res => res.json())
+            permisosListos
                 .then(data => {
+                    if (!data) return;
                     if (!data.success) return;
                     const modulosPermitidos = new Set(data.modulos || []);
                     const submodulosPermitidos = new Set(data.submodulos || []);
@@ -295,8 +302,7 @@
                         const key = el.id.replace('sub-', '');
                         el.style.display = submodulosPermitidos.has(key) ? '' : 'none';
                     });
-                })
-                .catch(err => console.error('Error al consultar permisos del rol:', err));
+                });
         }
 
         aplicarPermisosMenu();
@@ -527,6 +533,12 @@
             const fechaInicio = document.getElementById('resumenFechaInicio').value;
             const fechaFin = document.getElementById('resumenFechaFin').value;
             if (!fechaInicio || !fechaFin) return;
+
+            // Si el rol no tiene Inicio, el servidor responderia 403: mejor
+            // ni preguntarle. La pantalla ya muestra el aviso de que no
+            // tiene acceso al resumen.
+            const permisos = await permisosListos;
+            if (permisos && permisos.success && !(permisos.modulos || []).includes('grupo-inicio')) return;
 
             try {
                 const [resViajes, resMovimientos] = await Promise.all([

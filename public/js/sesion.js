@@ -22,13 +22,34 @@
 
   // Cualquier 401 de nuestra propia API significa "no hay sesión":
   // el único 401 que emite este sistema es el del guardia.
+  // Un 403 con sinPermiso significa que el rol no tiene ese módulo. Pasa
+  // solo si alguien escribe la URL a mano, porque el menú ya esconde lo
+  // que no le toca. Aun así conviene decirlo con claridad: sin esto la
+  // pantalla mostraba "Error en la respuesta del servidor", que no
+  // explica nada y parece una falla del sistema.
+  var yaAvisado = false;
+  function avisarSinPermiso() {
+    if (yaAvisado) return;
+    yaAvisado = true;
+    var texto = 'Tu rol no tiene acceso a esta sección.';
+    if (typeof window.showAlert === 'function') window.showAlert(texto);
+    else alert(texto);
+    setTimeout(function () { location.href = 'dashboard.html'; }, 1500);
+  }
+
   var fetchOriginal = window.fetch.bind(window);
   window.fetch = function (recurso, opciones) {
     return fetchOriginal(recurso, opciones).then(function (respuesta) {
-      if (respuesta.status === 401) {
-        var url = (typeof recurso === 'string') ? recurso : (recurso && recurso.url) || '';
-        var ajena = /^https?:\/\//i.test(url) && url.indexOf(location.origin) !== 0;
-        if (!ajena) alLogin();
+      var url = (typeof recurso === 'string') ? recurso : (recurso && recurso.url) || '';
+      var ajena = /^https?:\/\//i.test(url) && url.indexOf(location.origin) !== 0;
+      if (!ajena) {
+        if (respuesta.status === 401) alLogin();
+        // Se mira una copia: leer el cuerpo aquí dejaría a la página sin él.
+        else if (respuesta.status === 403) {
+          respuesta.clone().json().then(function (d) {
+            if (d && d.sinPermiso) avisarSinPermiso();
+          }).catch(function () { /* no era JSON: que lo maneje la página */ });
+        }
       }
       return respuesta;
     });

@@ -6,6 +6,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const { cargarSesion, requiereSesion, requierePagina } = require('./middleware/sesion');
+const { requierePermiso, revisarCobertura } = require('./middleware/permisos');
 
 const app = express();
 
@@ -65,11 +66,15 @@ app.use('/uploads', requiereSesion, express.static(UPLOADS_DIR));
 // haber iniciado sesión; todo lo demás pasa por el guardia de abajo.
 app.use('/api', require('./routes/auth'));
 
-// ── A partir de aquí, TODO /api exige sesión ──────────────────────────────
-// Es una sola línea y cubre los 211 endpoints. Importa que esté antes de
-// los `app.use` que siguen: si mañana se agrega una ruta nueva, queda
-// protegida sola, sin que nadie tenga que acordarse de hacerlo.
+// ── A partir de aquí, TODO /api exige sesión y permiso ────────────────────
+// Dos líneas que cubren los 210 endpoints. Importa que estén antes de los
+// `app.use` que siguen: una ruta nueva queda cubierta sola, sin que nadie
+// tenga que acordarse de hacerlo.
+//
+//   requiereSesion  -> quién eres        (middleware/sesion.js)
+//   requierePermiso -> qué puedes tocar  (middleware/permisos.js)
 app.use('/api', requiereSesion);
+app.use('/api', requierePermiso);
 
 // ── Rutas de la API, agrupadas por dominio ────────────────────────────────
 app.use('/api', require('./routes/catalogos'));
@@ -101,6 +106,11 @@ app.use('/api', require('./routes/checks').router);
 
 // Ruta heredada que el frontend original llama sin el prefijo /api
 app.use('/', requiereSesion, require('./routes/nomina').rootRouter);
+
+// Avisa si quedó algún endpoint montado que la tabla de permisos no
+// declara. Esos responderían 403, así que vale más enterarse al arrancar
+// que cuando alguien lo reporte.
+revisarCobertura(app);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`🚀 Servidor activo en http://localhost:${PORT}`));
