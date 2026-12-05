@@ -46,6 +46,7 @@
                 <option value="">Todos</option>
                 <option value="MANUAL">Captura manual</option>
                 <option value="PAGO_PROVEEDOR">Pago a proveedor</option>
+                <option value="PAGO_RECURRENTE">Pago recurrente</option>
                 <option value="MANTENIMIENTO">Mantenimiento</option>
                 <option value="FACTURA_CXC">Cobro de factura</option>
             </select>
@@ -201,6 +202,9 @@
                     <td>${escapeHtml(m.CONCEPTO)}
                         ${m.CUENTA_DESTINO
                             ? `<span class="hint" style="display:block;">→ ${escapeHtml(m.CUENTA_DESTINO)}</span>`
+                            : ''}
+                        ${m.FOLIO_LOTE
+                            ? `<span class="badge badge-muted" title="Salió en una sola transferencia junto con otras órdenes">${escapeHtml(m.FOLIO_LOTE)}</span>`
                             : ''}</td>
                     <td style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(m.REFERENCIA || '—')}</td>
                     <td><span class="badge ${manual ? 'badge-muted' : 'badge-info'}">${escapeHtml(m.ORIGEN_TEXTO)}</span></td>

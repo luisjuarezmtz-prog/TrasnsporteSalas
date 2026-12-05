@@ -142,6 +142,9 @@
                     <td>${escapeHtml(m.CONCEPTO)}
                         ${m.CUENTA_DESTINO
                             ? `<span class="hint" style="display:block;">→ ${escapeHtml(m.CUENTA_DESTINO)}</span>`
+                            : ''}
+                        ${m.FOLIO_LOTE
+                            ? `<span class="badge badge-muted" title="Salió en una sola transferencia junto con otras órdenes">${escapeHtml(m.FOLIO_LOTE)}</span>`
                             : ''}</td>
                     <td style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(m.REFERENCIA || '—')}</td>
                     <td><span class="badge ${m.ORIGEN === 'MANUAL' ? 'badge-muted' : 'badge-info'}">${escapeHtml(m.ORIGEN_TEXTO)}</span></td>
@@ -199,7 +202,10 @@
             body: estado.data.map(m => [
                 formatoFecha(m.FECHA),
                 m.CONCEPTO,
-                m.REFERENCIA || '',
+                // El lote va pegado a la referencia en vez de en su
+                // propia columna: el PDF ya va apretado a lo ancho y lo
+                // que importa es poder agrupar, no tabularlo.
+                [m.REFERENCIA, m.FOLIO_LOTE].filter(Boolean).join(String.fromCharCode(10)),
                 m.ORIGEN_TEXTO,
                 m.CARGO ? formatMoney(m.CARGO) : '',
                 m.ABONO ? formatMoney(m.ABONO) : '',

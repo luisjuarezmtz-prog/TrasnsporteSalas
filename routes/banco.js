@@ -50,7 +50,14 @@ const almacen = multer({
 const subirComprobante = recibirArchivo(almacen.single('comprobante'), TOPE_MB);
 
 const TIPOS = ['INGRESO', 'EGRESO'];
-const ORIGENES = ['MANUAL', 'PAGO_PROVEEDOR', 'MANTENIMIENTO', 'FACTURA_CXC'];
+const ORIGENES = ['MANUAL', 'PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO', 'FACTURA_CXC'];
+
+// Lo que se puede pagar desde Pagos por Aplicar.
+const ORIGENES_PAGO = ['PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO'];
+
+// Tope de órdenes en una sola dispersión. No es una regla del banco: es
+// para que un error de selección no se convierta en cien movimientos.
+const TOPE_PARTIDAS = 50;
 
 const ETIQUETA_ORIGEN = {
   MANUAL: 'Captura manual',
@@ -397,8 +404,21 @@ router.get('/banco/por-pagar', async (req, res) => {
                            WHERE b.ORIGEN = 'MANTENIMIENTO' AND b.ID_ORIGEN = m.ID_MANTENIMIENTO)`
     );
 
+    // El filtro de fecha va sobre la fecha PROGRAMADA de pago, que es la
+    // que le sirve a tesorería para armar la dispersión del día o de la
+    // semana. Se aplica aquí y no en el SQL porque las dos consultas de
+    // arriba traen la fecha de campos distintos.
+    const desde = String(req.query.desde || '').trim();
+    const hasta = String(req.query.hasta || '').trim();
+
     const crudos = [...proveedores, ...mantenimientos]
-      .filter(f => !req.query.origen || f.ORIGEN === String(req.query.origen).toUpperCase());
+      .filter(f => !req.query.origen || f.ORIGEN === String(req.query.origen).toUpperCase())
+      .filter(f => {
+        const fecha = aISO(f.FECHA);
+        if (desde && (!fecha || fecha < desde)) return false;
+        if (hasta && (!fecha || fecha > hasta)) return false;
+        return true;
+      });
 
     // Las cuentas del proveedor se traen de una sola consulta y se
     // reparten en memoria: una consulta por renglón pondría de rodillas
@@ -439,16 +459,18 @@ router.get('/banco/por-pagar', async (req, res) => {
       })
       .sort((a, b) => String(a.FECHA).localeCompare(String(b.FECHA)) || a.NUMERO - b.NUMERO);
 
-    res.json({
-      success: true,
-      data,
-      totales: {
-        numero: data.length,
-        monto: aPesos(data.reduce((a, f) => a + aCentavos(f.MONTO), 0)),
-        sinCuenta: data.filter(f => f.SIN_CUENTA).length,
-        vencidas: data.filter(f => f.VENCIDA).length,
-      },
-    });
+    const totales = {
+      numero: data.length,
+      monto: aPesos(data.reduce((a, f) => a + aCentavos(f.MONTO), 0)),
+      sinCuenta: data.filter(f => f.SIN_CUENTA).length,
+      vencidas: data.filter(f => f.VENCIDA).length,
+    };
+
+    if (String(req.query.formato).toLowerCase() === 'excel') {
+      return exportarPorPagar(res, { desde, hasta }, data, totales);
+    }
+
+    res.json({ success: true, data, totales });
   } catch (err) {
     console.error('Error al consultar lo que está por pagar:', err);
     res.status(500).json({ success: false, message: 'Error al consultar los pagos por aplicar.' });
@@ -456,223 +478,334 @@ router.get('/banco/por-pagar', async (req, res) => {
 });
 
 // Pagar: marca la orden en su módulo y registra el egreso, todo o nada.
+// Un error que SÍ se le puede enseñar al usuario. Todo lo demás se
+// registra y sale como "Error al aplicar el pago", sin filtrar detalles
+// internos a la pantalla.
+class ErrorDePago extends Error {
+  constructor(mensaje, extra = {}) {
+    super(mensaje);
+    this.publico = true;
+    Object.assign(this, extra);
+  }
+}
+
+// Aplica UN pago dentro de una transacción YA ABIERTA. No hace commit ni
+// rollback: de eso se encarga quien la abrió, que es lo que permite que
+// un lote completo se deshaga si una sola de sus órdenes falla.
+//
+// Lanza ErrorDePago cuando el motivo es del negocio.
+async function aplicarUnPago(conexion, d) {
+  const { origen, id, idCuenta, fecha, referencia, usuario, archivo, folioLote } = d;
+  const rutaArchivo = archivo ? archivo.ruta : null;
+  const nombreArchivo = archivo ? archivo.nombre : null;
+
+  let concepto;
+  let monto;
+  let idProveedor = null;
+  let folio = '';
+  // Lo que hay que hacer DESPUÉS de insertar el movimiento. El
+  // recurrente solo se cierra cuando ya no le queda ninguna fecha
+  // pendiente, y eso no se puede saber antes de insertar esta.
+  let alTerminar = null;
+
+  if (origen === 'PAGO_RECURRENTE') {
+    const [[f]] = await conexion.query(
+      `SELECT f.ID_FECHA, f.ID_PAGO, f.NUMERO, f.MONTO,
+              p.FOLIO, p.ESTATUS, p.DESCRIPCION, p.NUM_PAGOS,
+              pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL
+         FROM pagos_proveedores_fechas f
+         INNER JOIN pagos_proveedores p ON p.ID_PAGO = f.ID_PAGO
+         INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
+        WHERE f.ID_FECHA = ? FOR UPDATE`,
+      [id]
+    );
+    if (!f) throw new ErrorDePago('Esa fecha de pago no existe.', { estado: 404 });
+    if (f.ESTATUS !== 'AUTORIZADA') {
+      throw new ErrorDePago(f.ESTATUS === 'PAGADA'
+        ? `${f.FOLIO} ya quedó pagada por completo.`
+        : `${f.FOLIO} está ${String(f.ESTATUS).toLowerCase()}: no se puede pagar.`);
+    }
+
+    folio = f.FOLIO;
+    idProveedor = f.ID_PROVEEDOR;
+    monto = f.MONTO;
+    concepto = `${f.FOLIO} (${f.NUMERO}/${f.NUM_PAGOS}) · ${f.NOMBRE_EMPRESARIAL} · ${f.DESCRIPCION}`;
+
+    alTerminar = async () => {
+      const [[{ faltan }]] = await conexion.query(
+        `SELECT COUNT(*) AS faltan
+           FROM pagos_proveedores_fechas fe
+          WHERE fe.ID_PAGO = ?
+            AND NOT EXISTS (SELECT 1 FROM banco_movimientos m
+                             WHERE m.ORIGEN = 'PAGO_RECURRENTE' AND m.ID_ORIGEN = fe.ID_FECHA)`,
+        [f.ID_PAGO]
+      );
+      if (faltan > 0) return `Pago ${f.NUMERO} de ${f.NUM_PAGOS} de ${f.FOLIO} aplicado. Faltan ${faltan}.`;
+
+      await conexion.query(
+        `UPDATE pagos_proveedores
+            SET ESTATUS = 'PAGADA', PAGADA_POR = ?, FECHA_PAGO = ?, REFERENCIA_PAGO = ?
+          WHERE ID_PAGO = ?`,
+        [usuario, fecha, referencia.slice(0, 100), f.ID_PAGO]
+      );
+      return `Último pago de ${f.FOLIO} aplicado: la solicitud queda pagada por completo.`;
+    };
+  } else if (origen === 'PAGO_PROVEEDOR') {
+    const [[p]] = await conexion.query(
+      `SELECT p.FOLIO, p.ESTATUS, p.TOTAL, p.DESCRIPCION, p.TIPO_PAGO,
+              pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL
+         FROM pagos_proveedores p
+         INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
+        WHERE p.ID_PAGO = ? FOR UPDATE`,
+      [id]
+    );
+    if (!p) throw new ErrorDePago('Solicitud no encontrada.', { estado: 404 });
+    if (p.ESTATUS !== 'AUTORIZADA') {
+      throw new ErrorDePago(p.ESTATUS === 'PAGADA'
+        ? `${p.FOLIO} ya está pagada.`
+        : `${p.FOLIO} no está autorizada.`);
+    }
+    if (p.TIPO_PAGO === 'RECURRENTE') {
+      throw new ErrorDePago(`${p.FOLIO} es recurrente: se paga fecha por fecha, no de una sola vez.`);
+    }
+
+    await conexion.query(
+      `UPDATE pagos_proveedores
+          SET ESTATUS = 'PAGADA', PAGADA_POR = ?, FECHA_PAGO = ?, REFERENCIA_PAGO = ?,
+              PAGO_FILE_PATH = COALESCE(?, PAGO_FILE_PATH),
+              PAGO_FILE_NAME = COALESCE(?, PAGO_FILE_NAME)
+        WHERE ID_PAGO = ?`,
+      [usuario, fecha, referencia.slice(0, 100), rutaArchivo, nombreArchivo, id]
+    );
+
+    folio = p.FOLIO;
+    idProveedor = p.ID_PROVEEDOR;
+    monto = p.TOTAL;
+    concepto = `${p.FOLIO} · ${p.NOMBRE_EMPRESARIAL} · ${p.DESCRIPCION}`;
+  } else {
+    const [[m]] = await conexion.query(
+      `SELECT m.FOLIO_OC, m.ESTATUS, m.FECHA_PAGO, m.TIPO, m.DESCRIPCION, m.ID_PROVEEDOR,
+              COALESCE(m.MONTO_REAL, m.MONTO_ESTIMADO) AS MONTO,
+              COALESCE(pr.NOMBRE_EMPRESARIAL, 'Sin proveedor') AS NOMBRE_EMPRESARIAL
+         FROM mantenimientos m
+         LEFT JOIN proveedores pr ON pr.ID_PROVEEDOR = m.ID_PROVEEDOR
+        WHERE m.ID_MANTENIMIENTO = ? FOR UPDATE`,
+      [id]
+    );
+    if (!m) throw new ErrorDePago('Orden no encontrada.', { estado: 404 });
+    if (m.ESTATUS === 'CANCELADA') throw new ErrorDePago(`${m.FOLIO_OC} está cancelada: no se puede pagar.`);
+    if (m.FECHA_PAGO) throw new ErrorDePago(`${m.FOLIO_OC} ya tiene fecha de pago.`);
+
+    await conexion.query(
+      'UPDATE mantenimientos SET FECHA_PAGO = ? WHERE ID_MANTENIMIENTO = ?',
+      [fecha, id]
+    );
+
+    folio = m.FOLIO_OC;
+    idProveedor = m.ID_PROVEEDOR;
+    monto = m.MONTO;
+    concepto = `${m.FOLIO_OC} · ${m.NOMBRE_EMPRESARIAL} · ${m.TIPO}`;
+  }
+
+  if (!(Number(monto) > 0)) {
+    throw new ErrorDePago(`${folio} no tiene monto capturado: no se puede pagar en cero.`);
+  }
+
+  // ── A QUÉ CUENTA DEL PROVEEDOR SE LE DEPOSITA ───────────────────────
+  // Se valida aquí, aunque la pantalla ya lo haya revisado: quien pega
+  // la petición a mano se salta la pantalla, no esto. Como todo va en
+  // una transacción, los UPDATE de arriba se deshacen al lanzar.
+  const cuentas = await cuentasDelProveedor(conexion, idProveedor);
+  if (cuentas.length === 0) {
+    throw new ErrorDePago(
+      `El proveedor de ${folio} no tiene ninguna cuenta bancaria registrada. Captúrasela en Proveedores y vuelve a intentar.`,
+      { sinCuenta: true }
+    );
+  }
+
+  // Con una sola cuenta no hay nada que elegir y se toma esa; con
+  // varias, la pantalla manda cuál. Una cuenta que no sea de ese
+  // proveedor se rechaza: el id viaja por la petición.
+  const elegida = d.idCuentaDestino
+    ? cuentas.find(c => String(c.ID_CUENTA) === String(d.idCuentaDestino))
+    : (cuentas.length === 1 ? cuentas[0] : null);
+
+  if (!elegida) {
+    throw new ErrorDePago(d.idCuentaDestino
+      ? `La cuenta destino que se mandó para ${folio} no es de ese proveedor.`
+      : `Elige a cuál de las cuentas del proveedor se le deposita ${folio}.`);
+  }
+
+  // El UNIQUE de (ORIGEN, ID_ORIGEN) es lo que de verdad impide el doble
+  // pago si dos personas le dan al mismo tiempo.
+  await conexion.query(
+    `INSERT INTO banco_movimientos
+       (ID_CUENTA, FECHA, TIPO, CONCEPTO, MONTO, REFERENCIA, FOLIO_LOTE, ORIGEN, ID_ORIGEN,
+        ID_CUENTA_DESTINO, CUENTA_DESTINO, FILE_PATH, FILE_NAME, USUARIO)
+     VALUES (?, ?, 'EGRESO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      idCuenta, fecha, concepto.slice(0, 255), monto, referencia.slice(0, 100), folioLote || null,
+      origen, id, elegida.ID_CUENTA, etiquetaCuenta(elegida),
+      rutaArchivo, nombreArchivo, usuario,
+    ]
+  );
+
+  const cierre = alTerminar ? await alTerminar() : null;
+
+  return {
+    folio,
+    monto: Number(monto),
+    cuenta: etiquetaCuenta(elegida),
+    mensaje: cierre || `Pago de ${folio} aplicado.`,
+  };
+}
+
+// Lo que comparten el pago suelto y el pago mixto.
+function leerDatosDelPago(body) {
+  const fecha = String(body.fecha || '').trim();
+  const referencia = String(body.referencia || '').trim();
+
+  if (!body.idCuenta) return { error: 'Elige de qué cuenta sale el pago.' };
+  if (!fecha) return { error: 'Captura la fecha del pago.' };
+  if (!referencia) return { error: 'Captura la referencia del pago.' };
+
+  return {
+    idCuenta: body.idCuenta,
+    fecha,
+    referencia,
+    usuario: (body.usuario || 'Sistema').slice(0, 30),
+  };
+}
+
+function respuestaDeError(res, err, limpiar) {
+  limpiar();
+  if (err && err.publico) {
+    return res.status(err.estado || 400).json({
+      success: false, message: err.message, sinCuenta: err.sinCuenta,
+    });
+  }
+  if (err && err.code === 'ER_DUP_ENTRY') {
+    return res.status(400).json({ success: false, message: 'Una de esas órdenes ya tenía su pago registrado en el banco.' });
+  }
+  console.error('Error al aplicar el pago:', err);
+  return res.status(500).json({ success: false, message: 'Error al aplicar el pago.' });
+}
+
+// ── PAGO SUELTO ────────────────────────────────────────────────────────
 router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, res) => {
   const limpiar = () => { if (req.file) borrarArchivo(`uploads/banco/${req.file.filename}`); };
 
   const origen = String(req.params.origen || '').toUpperCase();
-  const fecha = String(req.body.fecha || '').trim();
-  const referencia = String(req.body.referencia || '').trim();
-  const usuario = (req.body.usuario || 'Sistema').slice(0, 30);
-
-  if (!['PAGO_PROVEEDOR', 'PAGO_RECURRENTE', 'MANTENIMIENTO'].includes(origen)) {
+  if (!ORIGENES_PAGO.includes(origen)) {
     limpiar(); return res.status(400).json({ success: false, message: 'Origen no válido.' });
   }
-  if (!req.body.idCuenta) { limpiar(); return res.status(400).json({ success: false, message: 'Elige de qué cuenta sale el pago.' }); }
-  if (!fecha) { limpiar(); return res.status(400).json({ success: false, message: 'Captura la fecha del pago.' }); }
-  if (!referencia) { limpiar(); return res.status(400).json({ success: false, message: 'Captura la referencia del pago.' }); }
+
+  const base = leerDatosDelPago(req.body);
+  if (base.error) { limpiar(); return res.status(400).json({ success: false, message: base.error }); }
+
+  const conexion = await dbPromesa.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const r = await aplicarUnPago(conexion, {
+      ...base,
+      origen,
+      id: req.params.id,
+      idCuentaDestino: req.body.idCuentaDestino,
+      archivo: req.file ? { ruta: `uploads/banco/${req.file.filename}`, nombre: req.file.originalname } : null,
+    });
+    await conexion.commit();
+    res.json({ success: true, message: `${r.mensaje} Depósito a ${r.cuenta}.` });
+  } catch (err) {
+    await conexion.rollback();
+    return respuestaDeError(res, err, limpiar);
+  } finally {
+    conexion.release();
+  }
+});
+
+// ── PAGO MIXTO ─────────────────────────────────────────────────────────
+// Varias órdenes en una sola dispersión. Es TODO O NADA a propósito: una
+// transferencia que se aplicó a medias deja órdenes dadas por pagadas
+// con dinero que nunca salió, y eso no se nota hasta la conciliación.
+//
+// Cada orden conserva SU movimiento; el lote solo los amarra entre sí
+// para poder cuadrarlos contra la única línea que mostrará el banco.
+router.post('/banco/por-pagar/lote', subirComprobante, async (req, res) => {
+  const limpiar = () => { if (req.file) borrarArchivo(`uploads/banco/${req.file.filename}`); };
+
+  const base = leerDatosDelPago(req.body);
+  if (base.error) { limpiar(); return res.status(400).json({ success: false, message: base.error }); }
+
+  let partidas;
+  try {
+    partidas = JSON.parse(req.body.partidas || '[]');
+  } catch {
+    limpiar(); return res.status(400).json({ success: false, message: 'No se entendió la lista de órdenes a pagar.' });
+  }
+
+  if (!Array.isArray(partidas) || partidas.length === 0) {
+    limpiar(); return res.status(400).json({ success: false, message: 'Elige al menos una orden para pagar.' });
+  }
+  if (partidas.length > TOPE_PARTIDAS) {
+    limpiar();
+    return res.status(400).json({
+      success: false,
+      message: `Son demasiadas órdenes en un solo pago (el tope es ${TOPE_PARTIDAS}). Pártelo en dos dispersiones.`,
+    });
+  }
+  if (partidas.some(p => !ORIGENES_PAGO.includes(String(p.origen || '').toUpperCase()))) {
+    limpiar(); return res.status(400).json({ success: false, message: 'Una de las órdenes trae un origen no válido.' });
+  }
+
+  // La misma orden dos veces en el mismo lote la atraparía el UNIQUE,
+  // pero con un mensaje que no dice nada. Mejor decirlo aquí.
+  const llaves = partidas.map(p => `${String(p.origen).toUpperCase()}#${p.id}`);
+  if (new Set(llaves).size !== llaves.length) {
+    limpiar(); return res.status(400).json({ success: false, message: 'Hay una orden repetida en la selección.' });
+  }
 
   const conexion = await dbPromesa.getConnection();
   try {
     await conexion.beginTransaction();
 
-    let concepto;
-    let monto;
-    let idProveedor = null;
-    // Lo que hay que hacer DESPUÉS de insertar el movimiento. El
-    // recurrente solo se cierra cuando ya no le queda ninguna fecha
-    // pendiente, y eso no se puede saber antes de insertar esta.
-    let alTerminar = null;
-
-    if (origen === 'PAGO_RECURRENTE') {
-      const [[f]] = await conexion.query(
-        `SELECT f.ID_FECHA, f.ID_PAGO, f.NUMERO, f.MONTO,
-                p.FOLIO, p.ESTATUS, p.DESCRIPCION, p.NUM_PAGOS,
-                pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL
-           FROM pagos_proveedores_fechas f
-           INNER JOIN pagos_proveedores p ON p.ID_PAGO = f.ID_PAGO
-           INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
-          WHERE f.ID_FECHA = ? FOR UPDATE`,
-        [req.params.id]
-      );
-      if (!f) { await conexion.rollback(); limpiar(); return res.status(404).json({ success: false, message: 'Esa fecha de pago no existe.' }); }
-      if (f.ESTATUS !== 'AUTORIZADA') {
-        await conexion.rollback(); limpiar();
-        return res.status(400).json({
-          success: false,
-          message: f.ESTATUS === 'PAGADA'
-            ? 'Esa solicitud ya quedó pagada por completo.'
-            : `Esa solicitud está ${String(f.ESTATUS).toLowerCase()}: no se puede pagar.`,
-        });
-      }
-
-      idProveedor = f.ID_PROVEEDOR;
-      monto = f.MONTO;
-      concepto = `${f.FOLIO} (${f.NUMERO}/${f.NUM_PAGOS}) · ${f.NOMBRE_EMPRESARIAL} · ${f.DESCRIPCION}`;
-
-      alTerminar = async () => {
-        const [[{ faltan }]] = await conexion.query(
-          `SELECT COUNT(*) AS faltan
-             FROM pagos_proveedores_fechas fe
-            WHERE fe.ID_PAGO = ?
-              AND NOT EXISTS (SELECT 1 FROM banco_movimientos m
-                               WHERE m.ORIGEN = 'PAGO_RECURRENTE' AND m.ID_ORIGEN = fe.ID_FECHA)`,
-          [f.ID_PAGO]
-        );
-        if (faltan > 0) {
-          return `Pago ${f.NUMERO} de ${f.NUM_PAGOS} de ${f.FOLIO} aplicado. Faltan ${faltan}.`;
-        }
-        await conexion.query(
-          `UPDATE pagos_proveedores
-              SET ESTATUS = 'PAGADA', PAGADA_POR = ?, FECHA_PAGO = ?, REFERENCIA_PAGO = ?
-            WHERE ID_PAGO = ?`,
-          [usuario, fecha, referencia.slice(0, 100), f.ID_PAGO]
-        );
-        return `Último pago de ${f.FOLIO} aplicado: la solicitud queda pagada por completo.`;
-      };
-    } else if (origen === 'PAGO_PROVEEDOR') {
-      const [[p]] = await conexion.query(
-        `SELECT p.FOLIO, p.ESTATUS, p.TOTAL, p.DESCRIPCION, p.TIPO_PAGO,
-                pr.ID_PROVEEDOR, pr.NOMBRE_EMPRESARIAL
-           FROM pagos_proveedores p
-           INNER JOIN proveedores pr ON pr.ID_PROVEEDOR = p.ID_PROVEEDOR
-          WHERE p.ID_PAGO = ? FOR UPDATE`,
-        [req.params.id]
-      );
-      if (!p) { await conexion.rollback(); limpiar(); return res.status(404).json({ success: false, message: 'Solicitud no encontrada.' }); }
-      if (p.ESTATUS !== 'AUTORIZADA') {
-        await conexion.rollback(); limpiar();
-        return res.status(400).json({
-          success: false,
-          message: p.ESTATUS === 'PAGADA' ? 'Esta solicitud ya está pagada.' : 'Esta solicitud no está autorizada.',
-        });
-      }
-
-      await conexion.query(
-        `UPDATE pagos_proveedores
-            SET ESTATUS = 'PAGADA', PAGADA_POR = ?, FECHA_PAGO = ?, REFERENCIA_PAGO = ?,
-                PAGO_FILE_PATH = COALESCE(?, PAGO_FILE_PATH),
-                PAGO_FILE_NAME = COALESCE(?, PAGO_FILE_NAME)
-          WHERE ID_PAGO = ?`,
-        [
-          usuario, fecha, referencia.slice(0, 100),
-          req.file ? `uploads/banco/${req.file.filename}` : null,
-          req.file ? req.file.originalname : null,
-          req.params.id,
-        ]
-      );
-
-      if (p.TIPO_PAGO === 'RECURRENTE') {
-        await conexion.rollback(); limpiar();
-        return res.status(400).json({
-          success: false,
-          message: 'Esa solicitud es recurrente: se paga fecha por fecha, no de una sola vez.',
-        });
-      }
-
-      idProveedor = p.ID_PROVEEDOR;
-      monto = p.TOTAL;
-      concepto = `${p.FOLIO} · ${p.NOMBRE_EMPRESARIAL} · ${p.DESCRIPCION}`;
-    } else {
-      const [[m]] = await conexion.query(
-        `SELECT m.FOLIO_OC, m.ESTATUS, m.FECHA_PAGO, m.TIPO, m.DESCRIPCION, m.ID_PROVEEDOR,
-                COALESCE(m.MONTO_REAL, m.MONTO_ESTIMADO) AS MONTO,
-                COALESCE(pr.NOMBRE_EMPRESARIAL, 'Sin proveedor') AS NOMBRE_EMPRESARIAL
-           FROM mantenimientos m
-           LEFT JOIN proveedores pr ON pr.ID_PROVEEDOR = m.ID_PROVEEDOR
-          WHERE m.ID_MANTENIMIENTO = ? FOR UPDATE`,
-        [req.params.id]
-      );
-      if (!m) { await conexion.rollback(); limpiar(); return res.status(404).json({ success: false, message: 'Orden no encontrada.' }); }
-      if (m.ESTATUS === 'CANCELADA') {
-        await conexion.rollback(); limpiar();
-        return res.status(400).json({ success: false, message: 'No se puede pagar una orden cancelada.' });
-      }
-      if (m.FECHA_PAGO) {
-        await conexion.rollback(); limpiar();
-        return res.status(400).json({ success: false, message: 'Esta orden ya tiene fecha de pago.' });
-      }
-
-      await conexion.query(
-        'UPDATE mantenimientos SET FECHA_PAGO = ? WHERE ID_MANTENIMIENTO = ?',
-        [fecha, req.params.id]
-      );
-
-      idProveedor = m.ID_PROVEEDOR;
-      monto = m.MONTO;
-      concepto = `${m.FOLIO_OC} · ${m.NOMBRE_EMPRESARIAL} · ${m.TIPO}`;
-    }
-
-    if (!(Number(monto) > 0)) {
-      await conexion.rollback(); limpiar();
-      return res.status(400).json({
-        success: false,
-        message: 'Esa orden no tiene monto capturado: no se puede pagar en cero.',
-      });
-    }
-
-    // ── A QUÉ CUENTA DEL PROVEEDOR SE LE DEPOSITA ─────────────────────
-    // Se valida aquí, antes de insertar el movimiento, aunque la
-    // pantalla ya lo haya revisado: quien pega la petición a mano se
-    // salta la pantalla, no esto. Como todo va en una transacción, los
-    // UPDATE de arriba se deshacen al salir por aquí.
-    const cuentas = await cuentasDelProveedor(conexion, idProveedor);
-    if (cuentas.length === 0) {
-      await conexion.rollback(); limpiar();
-      return res.status(400).json({
-        success: false,
-        sinCuenta: true,
-        message: 'Ese proveedor no tiene ninguna cuenta bancaria registrada. Captúrasela en Proveedores y vuelve a intentar.',
-      });
-    }
-
-    // Con una sola cuenta no hay nada que elegir y se toma esa; con
-    // varias, la pantalla manda cuál. Una cuenta que no sea de ese
-    // proveedor se rechaza: el id viaja por la petición.
-    const elegida = req.body.idCuentaDestino
-      ? cuentas.find(c => String(c.ID_CUENTA) === String(req.body.idCuentaDestino))
-      : (cuentas.length === 1 ? cuentas[0] : null);
-
-    if (!elegida) {
-      await conexion.rollback(); limpiar();
-      return res.status(400).json({
-        success: false,
-        message: req.body.idCuentaDestino
-          ? 'Esa cuenta destino no es de este proveedor.'
-          : 'Elige a cuál de las cuentas del proveedor se le deposita.',
-      });
-    }
-
-    // El UNIQUE de (ORIGEN, ID_ORIGEN) es lo que de verdad impide el
-    // doble pago si dos personas le dan al mismo tiempo.
-    await conexion.query(
-      `INSERT INTO banco_movimientos
-         (ID_CUENTA, FECHA, TIPO, CONCEPTO, MONTO, REFERENCIA, ORIGEN, ID_ORIGEN,
-          ID_CUENTA_DESTINO, CUENTA_DESTINO, FILE_PATH, FILE_NAME, USUARIO)
-       VALUES (?, ?, 'EGRESO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        req.body.idCuenta, fecha, concepto.slice(0, 255), monto, referencia.slice(0, 100),
-        origen, req.params.id,
-        elegida.ID_CUENTA, etiquetaCuenta(elegida),
-        req.file ? `uploads/banco/${req.file.filename}` : null,
-        req.file ? req.file.originalname : null,
-        usuario,
-      ]
+    // El consecutivo se lee dentro de la transacción; si dos lotes
+    // salieran al mismo tiempo el peor caso es que compartan folio, y el
+    // folio del lote no es llave de nada: solo sirve para agrupar.
+    const [[{ ultimo }]] = await conexion.query(
+      'SELECT MAX(CAST(SUBSTRING(FOLIO_LOTE, 6) AS UNSIGNED)) AS ultimo FROM banco_movimientos'
     );
+    const folioLote = `LOTE-${String((ultimo || 0) + 1).padStart(5, '0')}`;
 
-    const cierre = alTerminar ? await alTerminar() : null;
+    const archivo = req.file
+      ? { ruta: `uploads/banco/${req.file.filename}`, nombre: req.file.originalname }
+      : null;
+
+    const aplicados = [];
+    for (const p of partidas) {
+      aplicados.push(await aplicarUnPago(conexion, {
+        ...base,
+        origen: String(p.origen).toUpperCase(),
+        id: p.id,
+        idCuentaDestino: p.idCuentaDestino,
+        archivo,
+        folioLote,
+      }));
+    }
 
     await conexion.commit();
+
+    const total = aplicados.reduce((a, r) => a + aCentavos(r.monto), 0);
+    const destinos = new Set(aplicados.map(r => r.cuenta));
     res.json({
       success: true,
-      message: `${cierre || 'Pago aplicado y egreso registrado en el banco.'} Depósito a ${etiquetaCuenta(elegida)}.`,
+      folioLote,
+      message: `${folioLote}: ${aplicados.length} órdenes pagadas por ${aPesos(total).toFixed(2)} ` +
+               `a ${destinos.size} cuenta(s) de proveedor.`,
+      detalle: aplicados.map(r => `${r.folio} · ${r.cuenta}`),
     });
   } catch (err) {
-    await conexion.rollback(); limpiar();
-    if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(400).json({ success: false, message: 'Esa orden ya tenía un pago registrado en el banco.' });
-    }
-    console.error('Error al aplicar el pago:', err);
-    res.status(500).json({ success: false, message: 'Error al aplicar el pago.' });
+    await conexion.rollback();
+    return respuestaDeError(res, err, limpiar);
   } finally {
     conexion.release();
   }
@@ -681,7 +814,7 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
 // ═══════════════════════ COBROS DE FACTURAS ════════════════════════════
 
 // Facturas de CXC que todavía no tienen su ingreso en el banco.
-router.get('/banco/por-cobrar', async (_req, res) => {
+router.get('/banco/por-cobrar', async (req, res) => {
   try {
     const [filas] = await dbPromesa.query(
       `SELECT f.ID_FACTURA, f.FOLIO, f.TOTAL_FACTURA, f.FECHA_PAGO_GENERAL,
@@ -698,25 +831,34 @@ router.get('/banco/por-cobrar', async (_req, res) => {
     // Se sigue listando para poder registrar el depósito, pero se marca y
     // no se cuenta en el total por cobrar: ese total solo debe traer lo
     // que de verdad está pendiente.
+    const desde = String(req.query.desde || '').trim();
+    const hasta = String(req.query.hasta || '').trim();
+
     const data = filas.map(f => ({
       ...f,
       FECHA_PAGO_GENERAL: aISO(f.FECHA_PAGO_GENERAL),
       FECHA_INICIO_MOVIMIENTOS: aISO(f.FECHA_INICIO_MOVIMIENTOS),
       FECHA_FIN_MOVIMIENTOS: aISO(f.FECHA_FIN_MOVIMIENTOS),
       YA_MARCADA_PAGADA: Number(f.ID_STATUS) === 2,
-    }));
+    })).filter(f => {
+      if (desde && (!f.FECHA_PAGO_GENERAL || f.FECHA_PAGO_GENERAL < desde)) return false;
+      if (hasta && (!f.FECHA_PAGO_GENERAL || f.FECHA_PAGO_GENERAL > hasta)) return false;
+      return true;
+    });
 
     const pendientes = data.filter(f => !f.YA_MARCADA_PAGADA);
 
-    res.json({
-      success: true,
-      data,
-      totales: {
-        numero: pendientes.length,
-        monto: aPesos(pendientes.reduce((a, f) => a + aCentavos(f.TOTAL_FACTURA), 0)),
-        sinRegistrar: data.length - pendientes.length,
-      },
-    });
+    const totales = {
+      numero: pendientes.length,
+      monto: aPesos(pendientes.reduce((a, f) => a + aCentavos(f.TOTAL_FACTURA), 0)),
+      sinRegistrar: data.length - pendientes.length,
+    };
+
+    if (String(req.query.formato).toLowerCase() === 'excel') {
+      return exportarPorCobrar(res, { desde, hasta }, data, totales);
+    }
+
+    res.json({ success: true, data, totales });
   } catch (err) {
     console.error('Error al consultar las facturas por cobrar:', err);
     res.status(500).json({ success: false, message: 'Error al consultar las facturas.' });
@@ -867,6 +1009,101 @@ router.get('/banco/estado-cuenta', async (req, res) => {
   }
 });
 
+// Lo que comparten las tres exportaciones.
+function hojaConTitulo(libro, nombre, titulo, periodo) {
+  const hoja = libro.addWorksheet(nombre);
+  const fila = hoja.addRow([titulo]);
+  fila.font = { bold: true };
+  hoja.addRow([`Periodo: ${periodo.desde || 'desde el inicio'} al ${periodo.hasta || 'sin tope'}`]);
+  hoja.addRow([`Generado: ${new Date().toLocaleString('es-MX')}`]);
+  hoja.addRow([]);
+  return hoja;
+}
+
+async function enviarLibro(res, libro, nombre) {
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename=${nombre}`);
+  await libro.xlsx.write(res);
+  res.end();
+}
+
+// Se exporta lo que se está viendo, con los mismos filtros: un Excel que
+// no cuadra con la pantalla no sirve para revisarlo con nadie.
+async function exportarPorPagar(res, periodo, data, totales) {
+  const libro = new ExcelJS.Workbook();
+  const hoja = hojaConTitulo(libro, 'Por pagar', 'ÓRDENES AUTORIZADAS POR PAGAR', periodo);
+
+  hoja.addRow(['Órdenes', totales.numero]);
+  const filaTotal = hoja.addRow(['Importe total', totales.monto]);
+  filaTotal.font = { bold: true };
+  hoja.addRow(['Vencidas', totales.vencidas]);
+  hoja.addRow(['Sin cuenta del proveedor', totales.sinCuenta]);
+  hoja.addRow([]);
+
+  const encabezado = hoja.addRow([
+    'Folio', 'Origen', 'Exhibición', 'Programado', 'Estado', 'Beneficiario',
+    'Cuenta destino', 'Concepto', 'Orden de compra', 'Autorizó', 'Importe',
+  ]);
+  encabezado.font = { bold: true };
+
+  data.forEach(f => {
+    hoja.addRow([
+      f.FOLIO || '',
+      f.ORIGEN_TEXTO,
+      f.DE_CUANTOS > 1 ? `${f.NUMERO} de ${f.DE_CUANTOS}` : 'Única',
+      f.FECHA || '',
+      f.SIN_CUENTA ? 'SIN CUENTA' : (f.VENCIDA ? 'Vencido' : 'Al corriente'),
+      f.BENEFICIARIO,
+      // Con varias cuentas no se puede adelantar cuál se va a usar; se
+      // ponen todas para que quien revisa sepa qué opciones hay.
+      (f.CUENTAS || []).map(c => `${c.BANCO_NAME} ${c.CLABE || c.NUMERO_CUENTA || 's/n'}`.trim()).join(' / ') || 'Sin cuenta registrada',
+      f.DESCRIPCION || '',
+      f.NUMERO_OC || '',
+      f.AUTORIZADA_POR || '',
+      Number(f.MONTO),
+    ]);
+  });
+
+  hoja.columns = [
+    { width: 14 }, { width: 22 }, { width: 12 }, { width: 13 }, { width: 14 },
+    { width: 30 }, { width: 34 }, { width: 40 }, { width: 18 }, { width: 16 }, { width: 14 },
+  ];
+  hoja.getColumn('K').numFmt = '$#,##0.00';
+  hoja.getColumn('A').numFmt = '@';
+
+  await enviarLibro(res, libro, 'por-pagar.xlsx');
+}
+
+async function exportarPorCobrar(res, periodo, data, totales) {
+  const libro = new ExcelJS.Workbook();
+  const hoja = hojaConTitulo(libro, 'Por cobrar', 'FACTURAS POR REGISTRAR SU COBRO', periodo);
+
+  hoja.addRow(['Facturas pendientes', totales.numero]);
+  const filaTotal = hoja.addRow(['Importe pendiente', totales.monto]);
+  filaTotal.font = { bold: true };
+  hoja.addRow(['Ya pagadas sin depósito registrado', totales.sinRegistrar]);
+  hoja.addRow([]);
+
+  const encabezado = hoja.addRow(['Folio', 'Periodo facturado', 'Fecha de pago', 'Estatus en CXC', 'Total']);
+  encabezado.font = { bold: true };
+
+  data.forEach(f => {
+    hoja.addRow([
+      f.FOLIO,
+      `${f.FECHA_INICIO_MOVIMIENTOS || ''} a ${f.FECHA_FIN_MOVIMIENTOS || ''}`,
+      f.FECHA_PAGO_GENERAL || '',
+      f.YA_MARCADA_PAGADA ? 'Pagada sin depósito' : 'Pendiente',
+      Number(f.TOTAL_FACTURA),
+    ]);
+  });
+
+  hoja.columns = [{ width: 24 }, { width: 26 }, { width: 14 }, { width: 22 }, { width: 16 }];
+  hoja.getColumn('E').numFmt = '$#,##0.00';
+  hoja.getColumn('A').numFmt = '@';
+
+  await enviarLibro(res, libro, 'por-cobrar.xlsx');
+}
+
 async function exportarExcel(res, cuenta, periodo, movimientos, resumen) {
   const libro = new ExcelJS.Workbook();
   const hoja = libro.addWorksheet('Estado de cuenta');
@@ -890,18 +1127,24 @@ async function exportarExcel(res, cuenta, periodo, movimientos, resumen) {
   filaFinal.font = { bold: true };
   hoja.addRow([]);
 
-  const encabezado = hoja.addRow(['Fecha', 'Concepto', 'Referencia', 'Origen', 'Cargo', 'Abono', 'Saldo']);
+  // El lote va en su columna: es lo que permite cuadrar varios renglones
+  // de aquí contra la única línea que muestra el banco por una
+  // dispersión.
+  const encabezado = hoja.addRow(['Fecha', 'Concepto', 'Referencia', 'Lote', 'Origen', 'Cargo', 'Abono', 'Saldo']);
   encabezado.font = { bold: true };
 
   movimientos.forEach(m => {
-    hoja.addRow([m.FECHA, m.CONCEPTO, m.REFERENCIA || '', m.ORIGEN_TEXTO, m.CARGO, m.ABONO, m.SALDO]);
+    hoja.addRow([
+      m.FECHA, m.CONCEPTO, m.REFERENCIA || '', m.FOLIO_LOTE || '',
+      m.ORIGEN_TEXTO, m.CARGO, m.ABONO, m.SALDO,
+    ]);
   });
 
   hoja.columns = [
-    { width: 12 }, { width: 50 }, { width: 20 }, { width: 24 },
+    { width: 12 }, { width: 50 }, { width: 20 }, { width: 14 }, { width: 24 },
     { width: 14 }, { width: 14 }, { width: 16 },
   ];
-  ['E', 'F', 'G'].forEach(col => {
+  ['F', 'G', 'H'].forEach(col => {
     hoja.getColumn(col).numFmt = '$#,##0.00';
   });
   hoja.getColumn('B').numFmt = '@';

@@ -43,21 +43,43 @@
 </div>
 
 <div class="panel" id="vistaPagar">
-    <div class="grid" style="grid-template-columns:1fr auto;gap:12px;align-items:end;margin-bottom:18px;">
+    <div class="grid" style="grid-template-columns:1.4fr 1fr 1fr auto auto auto;gap:12px;align-items:end;margin-bottom:18px;">
         <div class="field">
             <label>Origen</label>
             <select id="filtroOrigen" onchange="cargarPagar()">
                 <option value="">Todos</option>
                 <option value="PAGO_PROVEEDOR">Pago a proveedores (SP-)</option>
+                <option value="PAGO_RECURRENTE">Pagos recurrentes</option>
                 <option value="MANTENIMIENTO">Mantenimientos y gestorías (OC-)</option>
             </select>
         </div>
+        <div class="field">
+            <label>Programado desde</label>
+            <input type="date" id="filtroDesde" onchange="cargarPagar()">
+        </div>
+        <div class="field">
+            <label>Programado hasta</label>
+            <input type="date" id="filtroHasta" onchange="cargarPagar()">
+        </div>
+        <button class="ghost" onclick="limpiarFiltrosPagar()">✕ Limpiar</button>
         <button class="primary" onclick="cargarPagar()">🔄 Actualizar</button>
+        <button class="ghost" onclick="exportarPagar()">📊 Excel</button>
+    </div>
+
+    <!-- Barra de selección: aparece sola en cuanto hay algo marcado. -->
+    <div id="barraSeleccion" class="bloque" hidden
+         style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px;">
+        <div><b id="textoSeleccion"></b></div>
+        <div class="hint" id="detalleSeleccion"></div>
+        <button class="primary" style="margin-left:auto;" onclick="abrirPagoMixto()">💵 Pagar lo seleccionado</button>
+        <button class="ghost" onclick="limpiarSeleccion()">Quitar selección</button>
     </div>
 
     <table>
         <thead>
             <tr>
+                <th style="width:34px;"><input type="checkbox" id="marcarTodos" onchange="marcarTodos(this.checked)"
+                        title="Marcar todo lo que se puede pagar"></th>
                 <th>Folio</th>
                 <th>Origen</th>
                 <th>Programado</th>
@@ -69,12 +91,26 @@
             </tr>
         </thead>
         <tbody id="cuerpoPagar">
-            <tr><td colspan="8" class="text-center hint">Cargando...</td></tr>
+            <tr><td colspan="9" class="text-center hint">Cargando...</td></tr>
         </tbody>
     </table>
 </div>
 
 <div class="panel" id="vistaCobrar" hidden>
+    <div class="grid" style="grid-template-columns:1fr 1fr auto auto auto;gap:12px;align-items:end;margin-bottom:18px;">
+        <div class="field">
+            <label>Fecha de pago desde</label>
+            <input type="date" id="filtroDesdeCobrar" onchange="cargarCobrar()">
+        </div>
+        <div class="field">
+            <label>Fecha de pago hasta</label>
+            <input type="date" id="filtroHastaCobrar" onchange="cargarCobrar()">
+        </div>
+        <button class="ghost" onclick="limpiarFiltrosCobrar()">✕ Limpiar</button>
+        <button class="primary" onclick="cargarCobrar()">🔄 Actualizar</button>
+        <button class="ghost" onclick="exportarCobrar()">📊 Excel</button>
+    </div>
+
     <table>
         <thead>
             <tr>
@@ -136,6 +172,62 @@
     </div>
 </div>
 
+<!-- MODAL: PAGO MIXTO -->
+<div class="modal fade" id="modalMixto" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">💵 Pago mixto</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="hint" style="margin-top:0;">
+                    Una sola transferencia que cubre varias órdenes. Cada una conserva su movimiento en
+                    el banco; el folio del lote los amarra para poder cuadrarlos contra la línea única
+                    que va a mostrar el estado de cuenta. Si una sola orden falla, no se aplica ninguna.
+                </p>
+
+                <div class="field" style="margin-bottom:10px;">
+                    <label>Cuenta de la empresa *</label>
+                    <select id="mCuenta"><option value="">Elige la cuenta</option></select>
+                </div>
+                <div class="grid grid-2" style="margin-bottom:10px;">
+                    <div class="field"><label>Fecha *</label><input type="date" id="mFecha"></div>
+                    <div class="field"><label>Referencia *</label><input type="text" id="mReferencia" placeholder="Folio de la dispersión"></div>
+                </div>
+                <div class="field" style="margin-bottom:14px;">
+                    <label>Comprobante (PDF/JPG/PNG)</label>
+                    <input type="file" id="mComprobante" accept="application/pdf,image/jpeg,image/png">
+                    <span class="hint">Se anexa igual a todas las órdenes del lote.</span>
+                </div>
+
+                <h6 class="seccion">Órdenes y a qué cuenta se deposita cada una</h6>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Folio</th>
+                            <th>Beneficiario</th>
+                            <th>Cuenta destino</th>
+                            <th class="text-right">Importe</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cuerpoMixto"></tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="3" class="text-right">Total de la dispersión</th>
+                            <th class="text-right" id="totalMixto" style="font-size:15px;"></th>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ghost" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="primary" id="btnMixto" onclick="aplicarMixto()">Pagar todo</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script>
     function escapeHtml(str) {
@@ -153,6 +245,11 @@
     }
 
     let modalAplicar;
+    let modalMixto;
+
+    // Las llaves de lo marcado ("ORIGEN#id"), no los índices: la tabla se
+    // vuelve a cargar al aplicar un pago y los índices se recorren.
+    const seleccion = new Set();
     // Los renglones se guardan y al botón solo se le pasa su posición:
     // meter el objeto en el onclick se rompe con una comilla.
     let porPagar = [];
@@ -178,16 +275,196 @@
         document.getElementById('tabCobrar').className = pagar ? 'ghost' : 'primary';
     }
 
+    // ────────────────────── FILTROS ──────────────────────
+    function filtrosPagar() {
+        const params = new URLSearchParams();
+        const origen = document.getElementById('filtroOrigen').value;
+        if (origen) params.set('origen', origen);
+        const desde = document.getElementById('filtroDesde').value;
+        if (desde) params.set('desde', desde);
+        const hasta = document.getElementById('filtroHasta').value;
+        if (hasta) params.set('hasta', hasta);
+        return params;
+    }
+
+    function filtrosCobrar() {
+        const params = new URLSearchParams();
+        const desde = document.getElementById('filtroDesdeCobrar').value;
+        if (desde) params.set('desde', desde);
+        const hasta = document.getElementById('filtroHastaCobrar').value;
+        if (hasta) params.set('hasta', hasta);
+        return params;
+    }
+
+    function limpiarFiltrosPagar() {
+        ['filtroOrigen', 'filtroDesde', 'filtroHasta'].forEach(id => document.getElementById(id).value = '');
+        cargarPagar();
+    }
+
+    function limpiarFiltrosCobrar() {
+        ['filtroDesdeCobrar', 'filtroHastaCobrar'].forEach(id => document.getElementById(id).value = '');
+        cargarCobrar();
+    }
+
+    // Se exporta con los mismos filtros que están en pantalla: un Excel
+    // que no cuadra con lo que se ve no sirve para revisarlo con nadie.
+    function exportarPagar() {
+        const params = filtrosPagar();
+        params.set('formato', 'excel');
+        window.location.href = `/api/banco/por-pagar?${params}`;
+    }
+
+    function exportarCobrar() {
+        const params = filtrosCobrar();
+        params.set('formato', 'excel');
+        window.location.href = `/api/banco/por-cobrar?${params}`;
+    }
+
+    // ────────────────────── SELECCIÓN ──────────────────────
+    const porLlave = new Map();
+    const llaveDe = (p) => `${p.ORIGEN}#${p.ID_ORIGEN}`;
+
+    function alternar(caja) {
+        if (caja.checked) seleccion.add(caja.value);
+        else seleccion.delete(caja.value);
+        pintarSeleccion();
+    }
+
+    // Marcar todos solo alcanza lo que se puede pagar: las órdenes sin
+    // cuenta del proveedor no traen casilla.
+    function marcarTodos(prendido) {
+        document.querySelectorAll('.marca-pago').forEach(caja => {
+            caja.checked = prendido;
+            if (prendido) seleccion.add(caja.value);
+            else seleccion.delete(caja.value);
+        });
+        pintarSeleccion();
+    }
+
+    function limpiarSeleccion() {
+        seleccion.clear();
+        document.querySelectorAll('.marca-pago').forEach(c => c.checked = false);
+        document.getElementById('marcarTodos').checked = false;
+        pintarSeleccion();
+    }
+
+    function filasSeleccionadas() {
+        return [...seleccion].map(k => porLlave.get(k)).filter(Boolean);
+    }
+
+    function pintarSeleccion() {
+        const filas = filasSeleccionadas();
+        const barra = document.getElementById('barraSeleccion');
+        barra.hidden = filas.length === 0;
+
+        const cajas = document.querySelectorAll('.marca-pago');
+        document.getElementById('marcarTodos').checked =
+            cajas.length > 0 && [...cajas].every(c => c.checked);
+
+        if (filas.length === 0) return;
+
+        const total = filas.reduce((a, f) => a + Number(f.MONTO), 0);
+        const beneficiarios = new Set(filas.map(f => f.BENEFICIARIO));
+        document.getElementById('textoSeleccion').textContent =
+            `${filas.length} orden(es) · ${formatMoney(total)}`;
+        document.getElementById('detalleSeleccion').textContent =
+            `${beneficiarios.size} proveedor(es): ${[...beneficiarios].join(', ')}`;
+    }
+
+    // ────────────────────── PAGO MIXTO ──────────────────────
+    function abrirPagoMixto() {
+        const filas = filasSeleccionadas();
+        if (filas.length === 0) return showAlert('No hay nada seleccionado.', 'info');
+
+        document.getElementById('mReferencia').value = '';
+        document.getElementById('mComprobante').value = '';
+        document.getElementById('mFecha').value = new Date().toISOString().split('T')[0];
+        document.getElementById('mCuenta').innerHTML = document.getElementById('aCuenta').innerHTML;
+
+        const tbody = document.getElementById('cuerpoMixto');
+        tbody.innerHTML = '';
+        filas.forEach(f => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(f.FOLIO || '—')}
+                    ${f.DE_CUANTOS > 1 ? `<span class="hint" style="display:block;font-weight:400;">Pago ${f.NUMERO} de ${f.DE_CUANTOS}</span>` : ''}
+                    <span class="hint" style="display:block;font-weight:400;">${formatoFecha(f.FECHA)}</span></td>
+                <td>${escapeHtml(f.BENEFICIARIO)}</td>
+                <td><select data-llave="${escapeHtml(llaveDe(f))}" class="destino-mixto">
+                    ${(f.CUENTAS || []).map(c =>
+                        `<option value="${c.ID_CUENTA}">${escapeHtml(c.TIPO_CUENTA)} · ${escapeHtml(c.BANCO_NAME)} · ${escapeHtml(c.CLABE || c.NUMERO_CUENTA || 'sin número')}</option>`).join('')}
+                </select></td>
+                <td class="text-right" style="font-weight:700;">${formatMoney(f.MONTO)}</td>`;
+            tbody.appendChild(tr);
+        });
+
+        document.getElementById('totalMixto').textContent =
+            formatMoney(filas.reduce((a, f) => a + Number(f.MONTO), 0));
+
+        modalMixto.show();
+    }
+
+    async function aplicarMixto() {
+        const filas = filasSeleccionadas();
+        if (filas.length === 0) return;
+
+        const destinos = new Map(
+            [...document.querySelectorAll('.destino-mixto')].map(sel => [sel.dataset.llave, sel.value]));
+
+        const total = filas.reduce((a, f) => a + Number(f.MONTO), 0);
+        const ok = await showConfirm(
+            `Se van a aplicar ${filas.length} orden(es) por ${formatMoney(total)} en una sola operación. ` +
+            `Si alguna falla, no se aplica ninguna. ¿Continuar?`);
+        if (!ok) return;
+
+        const datos = new FormData();
+        datos.append('idCuenta', document.getElementById('mCuenta').value);
+        datos.append('fecha', document.getElementById('mFecha').value);
+        datos.append('referencia', document.getElementById('mReferencia').value);
+        datos.append('usuario', usuario());
+        datos.append('partidas', JSON.stringify(filas.map(f => ({
+            origen: f.ORIGEN,
+            id: f.ID_ORIGEN,
+            idCuentaDestino: destinos.get(llaveDe(f)),
+        }))));
+        const archivo = document.getElementById('mComprobante').files[0];
+        if (archivo) datos.append('comprobante', archivo);
+
+        const boton = document.getElementById('btnMixto');
+        boton.disabled = true;
+        try {
+            const json = await (await fetch('/api/banco/por-pagar/lote', { method: 'POST', body: datos })).json();
+            showAlert(json.message, json.success ? 'success' : 'error');
+            if (json.success) {
+                modalMixto.hide();
+                limpiarSeleccion();
+                cargarCuentas();
+                cargarPagar();
+                cargarCobrar();
+            }
+        } catch (error) {
+            console.error('Error al aplicar el pago mixto:', error);
+            showAlert('Error de conexión.', 'error');
+        } finally {
+            boton.disabled = false;
+        }
+    }
+
     async function cargarPagar() {
         const tbody = document.getElementById('cuerpoPagar');
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center hint">Cargando...</td></tr>';
-
-        const origen = document.getElementById('filtroOrigen').value;
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">Cargando...</td></tr>';
         try {
-            const json = await (await fetch(`/api/banco/por-pagar${origen ? `?origen=${origen}` : ''}`)).json();
+            const json = await (await fetch(`/api/banco/por-pagar?${filtrosPagar()}`)).json();
             if (!json.success) return showAlert(json.message, 'error');
 
             porPagar = json.data;
+            porLlave.clear();
+            porPagar.forEach(p => porLlave.set(llaveDe(p), p));
+
+            // Lo que ya no está en la lista (porque se pagó o lo filtró
+            // una fecha) no puede seguir marcado: se iría al lote sin
+            // que nadie lo vea.
+            [...seleccion].forEach(k => { if (!porLlave.has(k)) seleccion.delete(k); });
             document.getElementById('kpiPagar').textContent = formatMoney(json.totales.monto);
             // Se avisa de lo vencido y de lo que no se va a poder pagar
             // antes de que alguien le dé al botón y se lleve el no.
@@ -197,7 +474,8 @@
             document.getElementById('kpiPagarNum').textContent = avisos.join(' · ');
 
             if (porPagar.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" class="text-center hint">No hay nada autorizado pendiente de pago. 👌</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center hint">No hay nada autorizado pendiente de pago con esos filtros.</td></tr>';
+                pintarSeleccion();
                 return;
             }
 
@@ -205,7 +483,11 @@
             porPagar.forEach((p, i) => {
                 const tr = document.createElement('tr');
                 const exhibicion = p.DE_CUANTOS > 1 ? `Pago ${p.NUMERO} de ${p.DE_CUANTOS}` : '';
+                const llave = llaveDe(p);
                 tr.innerHTML = `
+                    <td>${p.SIN_CUENTA ? ''
+                        : `<input type="checkbox" class="marca-pago" value="${escapeHtml(llave)}"
+                                  ${seleccion.has(llave) ? 'checked' : ''} onchange="alternar(this)">`}</td>
                     <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(p.FOLIO || '—')}
                         ${exhibicion ? `<span class="hint" style="display:block;font-weight:400;">${exhibicion}</span>` : ''}</td>
                     <td><span class="badge badge-info">${escapeHtml(p.ORIGEN_TEXTO)}</span></td>
@@ -230,9 +512,10 @@
                     </td>`;
                 tbody.appendChild(tr);
             });
+            pintarSeleccion();
         } catch (error) {
             console.error('Error al cargar lo que está por pagar:', error);
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
         }
     }
 
@@ -241,7 +524,7 @@
         tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">Cargando...</td></tr>';
 
         try {
-            const json = await (await fetch('/api/banco/por-cobrar')).json();
+            const json = await (await fetch(`/api/banco/por-cobrar?${filtrosCobrar()}`)).json();
             if (!json.success) return showAlert(json.message, 'error');
 
             porCobrar = json.data;
@@ -358,6 +641,7 @@
 
     document.addEventListener('DOMContentLoaded', async () => {
         modalAplicar = new bootstrap.Modal(document.getElementById('modalAplicar'));
+        modalMixto = new bootstrap.Modal(document.getElementById('modalMixto'));
         await cargarCuentas();
         cargarPagar();
         cargarCobrar();
