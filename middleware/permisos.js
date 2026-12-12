@@ -141,6 +141,18 @@ const MAPA = [
   ['POST', '/empleados/:id/foto', ['grupo-empleados']],
   ['DELETE', '/empleados/documentos/:idDocumento', ['grupo-empleados']],
 
+  // --- Vacaciones  (vacaciones.js) ---
+  // Cuelgan de Empleados porque la fecha de ingreso, que es de donde
+  // sale todo el calculo, se captura ahi mismo.
+  ['GET', '/vacaciones/saldos', ['grupo-empleados']],
+  ['GET', '/vacaciones/pendientes', ['grupo-empleados']],
+  ['GET', '/vacaciones/empleado/:id', ['grupo-empleados']],
+  ['POST', '/vacaciones', ['grupo-empleados']],
+  ['PUT', '/vacaciones/:id/autorizar', ['grupo-empleados']],
+  ['DELETE', '/vacaciones/:id', ['grupo-empleados']],
+  ['GET', '/vacaciones-catalogo-dias', ['grupo-empleados']],
+  ['PUT', '/vacaciones-catalogo-dias', ['grupo-empleados']],
+
   // --- Mantenimientos  (mantenimientos.js) ---
   ['GET', '/mantenimientos', ['grupo-cajas']],
   ['POST', '/mantenimientos', ['grupo-cajas']],

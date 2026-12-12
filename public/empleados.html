@@ -92,6 +92,10 @@
                             <input type="date" id="birthday">
                         </div>
                         <div class="field">
+                            <label>Fecha de ingreso</label>
+                            <input type="date" id="fecha_ingreso">
+                        </div>
+                        <div class="field">
                             <label>Lugar de Nacimiento</label>
                             <input type="text" id="birthplace">
                         </div>
@@ -462,6 +466,7 @@
             document.getElementById('mother_last').value = emp.MOTHER_LAST || '';
             document.getElementById('id_gender').value = emp.ID_GENDER || '';
             document.getElementById('birthday').value = emp.BIRTHDAY ? emp.BIRTHDAY.split('T')[0] : '';
+            document.getElementById('fecha_ingreso').value = emp.FECHA_INGRESO ? emp.FECHA_INGRESO.split('T')[0] : '';
             document.getElementById('birthplace').value = emp.BIRTHPLACE || '';
             document.getElementById('mail').value = emp.MAIL || '';
             document.getElementById('rfc').value = emp.RFC || '';
@@ -507,6 +512,7 @@
             mother_last: document.getElementById('mother_last').value.trim(),
             id_gender: document.getElementById('id_gender').value || null,
             birthday: document.getElementById('birthday').value || null,
+            fecha_ingreso: document.getElementById('fecha_ingreso').value || null,
             birthplace: document.getElementById('birthplace').value.trim(),
             mail: document.getElementById('mail').value.trim(),
             rfc: document.getElementById('rfc').value.trim().toUpperCase(),

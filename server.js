@@ -79,6 +79,7 @@ app.use('/api', requierePermiso);
 // ── Rutas de la API, agrupadas por dominio ────────────────────────────────
 app.use('/api', require('./routes/catalogos'));
 app.use('/api', require('./routes/empleados'));
+app.use('/api', require('./routes/vacaciones'));
 app.use('/api', require('./routes/personalExterno'));
 app.use('/api', require('./routes/prestamosExterno'));
 app.use('/api', require('./routes/cajaAhorroExterno'));

@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/sesion.js"></script>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vacaciones - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="js/ui-alert.js"></script>
+</head>
+<body>
+
+    <div class="brand">
+        <h1>Vacaciones</h1>
+        <a href="dashboard.html" class="link-plain tag">← Volver a menú</a>
+    </div>
+
+    <div class="grid grid-3" style="align-items:start;">
+
+        <div class="panel" style="grid-column:span 1;">
+            <h2>Solicitar vacaciones</h2>
+
+            <form id="formVacacion" onsubmit="enviarSolicitud(event)">
+                <div class="field" style="margin-bottom:12px;">
+                    <label for="selEmpleado">Empleado</label>
+                    <select id="selEmpleado" required onchange="mostrarSaldoSeleccionado()">
+                        <option value="">Seleccione un empleado...</option>
+                    </select>
+                </div>
+
+                <div id="cajaSaldo" class="hint" style="margin-bottom:12px;min-height:40px;">
+                    Seleccione un empleado para ver sus días.
+                </div>
+
+                <div class="grid grid-2" style="margin-bottom:12px;">
+                    <div class="field">
+                        <label for="fechaInicio">Del</label>
+                        <input type="date" id="fechaInicio" required onchange="sugerirDias()">
+                    </div>
+                    <div class="field">
+                        <label for="fechaFin">Al</label>
+                        <input type="date" id="fechaFin" required onchange="sugerirDias()">
+                    </div>
+                </div>
+
+                <div class="field" style="margin-bottom:12px;">
+                    <label for="diasSolicitados">Días a descontar</label>
+                    <input type="number" id="diasSolicitados" min="1" step="1" required>
+                    <small class="hint">Se sugiere el total de días del periodo. Ajústelo si no
+                        todos se descuentan (fines de semana, días festivos).</small>
+                </div>
+
+                <div class="field" style="margin-bottom:16px;">
+                    <label for="motivo">Motivo / notas</label>
+                    <input type="text" id="motivo" maxlength="255" placeholder="Opcional">
+                </div>
+
+                <div class="actions">
+                    <button type="button" class="ghost" onclick="window.location.href='dashboard.html'">Regresar</button>
+                    <button type="submit" id="btnEnviar" class="primary">Enviar solicitud</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="panel" style="grid-column:span 2;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                <h2 style="margin:0;">Días por empleado</h2>
+                <div style="display:flex;gap:8px;">
+                    <button type="button" class="ghost" onclick="abrirTablaDias()">📋 Tabla de días</button>
+                    <button type="button" class="ghost" onclick="cargarSaldos()">↻ Actualizar</button>
+                </div>
+            </div>
+
+            <div id="avisoSinFecha" class="hint" style="display:none;margin:10px 0;color:var(--amber);"></div>
+
+            <table class="table" style="margin-top:12px;">
+                <thead>
+                    <tr>
+                        <th>Empleado</th>
+                        <th class="text-center">Ingreso</th>
+                        <th class="text-center">Antigüedad</th>
+                        <th class="text-center">Le tocan</th>
+                        <th class="text-center">Tomados</th>
+                        <th class="text-center">Por autorizar</th>
+                        <th class="text-center">Disponibles</th>
+                        <th class="text-center">Historial</th>
+                    </tr>
+                </thead>
+                <tbody id="cuerpoSaldos">
+                    <tr><td colspan="8" class="text-center hint">Cargando...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Historial de un empleado -->
+    <div id="panelHistorial" class="panel" style="display:none;margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h2 id="tituloHistorial" style="margin:0;">Historial</h2>
+            <button type="button" class="ghost" onclick="document.getElementById('panelHistorial').style.display='none';">Cerrar</button>
+        </div>
+        <table class="table" style="margin-top:12px;">
+            <thead>
+                <tr>
+                    <th class="text-center">Año serv.</th>
+                    <th class="text-center">Del</th>
+                    <th class="text-center">Al</th>
+                    <th class="text-center">Días</th>
+                    <th>Motivo</th>
+                    <th class="text-center">Estado</th>
+                    <th>Solicitó</th>
+                    <th>Resolvió</th>
+                    <th class="text-center">Acciones</th>
+                </tr>
+            </thead>
+            <tbody id="cuerpoHistorial"></tbody>
+        </table>
+    </div>
+
+    <!-- Tabla de días por antigüedad -->
+    <div id="panelTablaDias" class="panel" style="display:none;margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h2 style="margin:0;">Días de vacaciones por antigüedad</h2>
+            <button type="button" class="ghost" onclick="document.getElementById('panelTablaDias').style.display='none';">Cerrar</button>
+        </div>
+        <p class="hint" style="margin:8px 0;">
+            Cada renglón dice: <strong>a partir de</strong> tantos años cumplidos, tantos días.
+            Con renglones de 6 y 11 años, alguien con 8 años de antigüedad recibe lo del renglón de 6.
+            Viene precargada con la tabla de la Ley Federal del Trabajo: cámbiela por la de la empresa.
+        </p>
+        <table class="table" style="max-width:420px;">
+            <thead>
+                <tr>
+                    <th class="text-center">A partir del año</th>
+                    <th class="text-center">Días</th>
+                    <th class="text-center"></th>
+                </tr>
+            </thead>
+            <tbody id="cuerpoTablaDias"></tbody>
+        </table>
+        <div class="actions" style="margin-top:12px;">
+            <button type="button" class="ghost" onclick="agregarRenglonDias()">+ Agregar renglón</button>
+            <button type="button" class="primary" onclick="guardarTablaDias()">💾 Guardar tabla</button>
+        </div>
+    </div>
+
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    const ESTADOS = {
+        0: { texto: 'Pendiente', color: 'var(--amber)' },
+        1: { texto: 'Autorizada', color: 'var(--ok)' },
+        2: { texto: 'Rechazada', color: 'var(--bad)' },
+        3: { texto: 'Cancelada', color: 'var(--muted)' }
+    };
+
+    let saldos = [];
+    let empleadoHistorial = null;
+
+    // --- Saldos -------------------------------------------------------
+    async function cargarSaldos() {
+        const cuerpo = document.getElementById('cuerpoSaldos');
+        cuerpo.innerHTML = '<tr><td colspan="8" class="text-center hint">Cargando...</td></tr>';
+        try {
+            const res = await fetch('/api/vacaciones/saldos');
+            const json = await res.json();
+            if (!json.success) throw new Error(json.message || 'Error');
+            saldos = json.data || [];
+            pintarSaldos();
+            llenarSelectEmpleados();
+        } catch (e) {
+            cuerpo.innerHTML = '<tr><td colspan="8" class="text-center" style="color:var(--bad);">No se pudieron cargar los saldos.</td></tr>';
+        }
+    }
+
+    function pintarSaldos() {
+        const cuerpo = document.getElementById('cuerpoSaldos');
+        if (!saldos.length) {
+            cuerpo.innerHTML = '<tr><td colspan="8" class="text-center hint">No hay empleados activos.</td></tr>';
+            return;
+        }
+
+        const sinFecha = saldos.filter(s => s.SIN_FECHA_INGRESO).length;
+        const aviso = document.getElementById('avisoSinFecha');
+        if (sinFecha > 0) {
+            aviso.style.display = 'block';
+            aviso.innerHTML = '⚠️ ' + sinFecha + (sinFecha === 1
+                ? ' empleado no tiene fecha de ingreso capturada, así que no se le pueden calcular días.'
+                : ' empleados no tienen fecha de ingreso capturada, así que no se les pueden calcular días.') +
+                ' Se captura en <a href="empleados.html" class="link-plain">Empleados</a>.';
+        } else {
+            aviso.style.display = 'none';
+        }
+
+        cuerpo.innerHTML = saldos.map(s => {
+            if (s.SIN_FECHA_INGRESO) {
+                return `<tr style="opacity:.6;">
+                    <td>${escapeHtml(s.EMPLEADO)}</td>
+                    <td colspan="6" class="text-center" style="color:var(--amber);">Falta capturar su fecha de ingreso</td>
+                    <td class="text-center">—</td>
+                </tr>`;
+            }
+            const disp = Number(s.DIAS_DISPONIBLES);
+            const colorDisp = disp > 0 ? 'var(--ok)' : (disp < 0 ? 'var(--bad)' : 'var(--muted)');
+            return `<tr>
+                <td>${escapeHtml(s.EMPLEADO)}</td>
+                <td class="text-center hint">${escapeHtml(s.FECHA_INGRESO)}</td>
+                <td class="text-center">${escapeHtml(s.ANTIGUEDAD)} ${s.ANTIGUEDAD === 1 ? 'año' : 'años'}</td>
+                <td class="text-center">${escapeHtml(s.DIAS_CORRESPONDEN)}</td>
+                <td class="text-center">${escapeHtml(s.DIAS_AUTORIZADOS)}</td>
+                <td class="text-center">${s.DIAS_PENDIENTES > 0 ? '<span style="color:var(--amber);">' + escapeHtml(s.DIAS_PENDIENTES) + '</span>' : '0'}</td>
+                <td class="text-center" style="font-weight:700;color:${colorDisp};">${escapeHtml(disp)}</td>
+                <td class="text-center"><button type="button" class="ghost" onclick="verHistorial(${s.ID_EMPLOYEE})">Ver</button></td>
+            </tr>`;
+        }).join('');
+    }
+
+    function llenarSelectEmpleados() {
+        const sel = document.getElementById('selEmpleado');
+        const actual = sel.value;
+        sel.innerHTML = '<option value="">Seleccione un empleado...</option>' +
+            saldos.filter(s => !s.SIN_FECHA_INGRESO)
+                  .map(s => `<option value="${escapeHtml(s.ID_EMPLOYEE)}">${escapeHtml(s.EMPLEADO)}</option>`)
+                  .join('');
+        if (actual) sel.value = actual;
+        mostrarSaldoSeleccionado();
+    }
+
+    function mostrarSaldoSeleccionado() {
+        const id = parseInt(document.getElementById('selEmpleado').value, 10);
+        const caja = document.getElementById('cajaSaldo');
+        const s = saldos.find(x => x.ID_EMPLOYEE === id);
+        if (!s) {
+            caja.innerHTML = 'Seleccione un empleado para ver sus días.';
+            return;
+        }
+        const disp = Number(s.DIAS_DISPONIBLES);
+        caja.innerHTML = `Ingresó el <strong>${escapeHtml(s.FECHA_INGRESO)}</strong>
+            (${escapeHtml(s.ANTIGUEDAD)} ${s.ANTIGUEDAD === 1 ? 'año' : 'años'}).<br>
+            Le tocan <strong>${escapeHtml(s.DIAS_CORRESPONDEN)}</strong> días,
+            lleva <strong>${escapeHtml(s.DIAS_AUTORIZADOS)}</strong> tomados:
+            <strong style="color:${disp > 0 ? 'var(--ok)' : 'var(--bad)'};">${escapeHtml(disp)} disponibles</strong>.`;
+    }
+
+    // --- Solicitud ----------------------------------------------------
+    function sugerirDias() {
+        const ini = document.getElementById('fechaInicio').value;
+        const fin = document.getElementById('fechaFin').value;
+        if (!ini || !fin) return;
+        const a = new Date(ini + 'T00:00:00');
+        const b = new Date(fin + 'T00:00:00');
+        if (b < a) return;
+        document.getElementById('diasSolicitados').value = Math.round((b - a) / 86400000) + 1;
+    }
+
+    async function enviarSolicitud(evento) {
+        evento.preventDefault();
+        const id = parseInt(document.getElementById('selEmpleado').value, 10);
+        const dias = parseInt(document.getElementById('diasSolicitados').value, 10);
+        const s = saldos.find(x => x.ID_EMPLOYEE === id);
+
+        // Avisar, no impedir: a veces la dirección adelanta días a
+        // propósito. La decisión es de quien autoriza, no del sistema.
+        if (s && dias > Number(s.DIAS_DISPONIBLES)) {
+            const sigue = await showConfirm(
+                'Pide ' + dias + ' días pero solo tiene ' + s.DIAS_DISPONIBLES +
+                ' disponibles. La solicitud quedará marcada para quien autorice. ¿Enviarla de todos modos?',
+                { type: 'danger', title: 'Se pasa de sus días', confirmText: 'Enviar igual' });
+            if (!sigue) return;
+        }
+
+        const boton = document.getElementById('btnEnviar');
+        boton.disabled = true;
+        try {
+            const res = await fetch('/api/vacaciones', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id_employee: id,
+                    fecha_inicio: document.getElementById('fechaInicio').value,
+                    fecha_fin: document.getElementById('fechaFin').value,
+                    dias: dias,
+                    motivo: document.getElementById('motivo').value
+                })
+            });
+            const json = await res.json();
+            if (!json.success) return showAlert(json.message || 'No se pudo registrar.', 'danger');
+            showAlert(json.message, 'success');
+            document.getElementById('formVacacion').reset();
+            document.getElementById('cajaSaldo').innerHTML = 'Seleccione un empleado para ver sus días.';
+            cargarSaldos();
+        } catch (e) {
+            showAlert('Error de conexión con el servidor.', 'danger');
+        } finally {
+            boton.disabled = false;
+        }
+    }
+
+    // --- Historial ----------------------------------------------------
+    async function verHistorial(idEmpleado) {
+        empleadoHistorial = idEmpleado;
+        const s = saldos.find(x => x.ID_EMPLOYEE === idEmpleado);
+        document.getElementById('tituloHistorial').innerText = 'Historial de ' + (s ? s.EMPLEADO : '');
+        document.getElementById('panelHistorial').style.display = 'block';
+        const cuerpo = document.getElementById('cuerpoHistorial');
+        cuerpo.innerHTML = '<tr><td colspan="9" class="text-center hint">Cargando...</td></tr>';
+
+        try {
+            const res = await fetch('/api/vacaciones/empleado/' + idEmpleado);
+            const json = await res.json();
+            const filas = json.data || [];
+            if (!filas.length) {
+                cuerpo.innerHTML = '<tr><td colspan="9" class="text-center hint">Sin solicitudes registradas.</td></tr>';
+                return;
+            }
+            cuerpo.innerHTML = filas.map(f => {
+                const e = ESTADOS[f.ESTATUS] || { texto: '?', color: 'var(--muted)' };
+                return `<tr>
+                    <td class="text-center">${escapeHtml(f.ANIO_SERVICIO)}</td>
+                    <td class="text-center hint">${escapeHtml(f.FECHA_INICIO)}</td>
+                    <td class="text-center hint">${escapeHtml(f.FECHA_FIN)}</td>
+                    <td class="text-center">${escapeHtml(f.DIAS)}</td>
+                    <td>${escapeHtml(f.MOTIVO || '')}</td>
+                    <td class="text-center" style="color:${e.color};font-weight:600;">${e.texto}</td>
+                    <td class="hint">${escapeHtml(f.USUARIO_SOLICITA || '')}</td>
+                    <td class="hint">${escapeHtml(f.USUARIO_AUTORIZA || '')}${f.COMENTARIO ? '<br><em>' + escapeHtml(f.COMENTARIO) + '</em>' : ''}</td>
+                    <td class="text-center">${f.ESTATUS === 0
+                        ? '<button type="button" class="ghost" onclick="cancelar(' + f.ID_VACACION + ')">Cancelar</button>'
+                        : '—'}</td>
+                </tr>`;
+            }).join('');
+        } catch (e) {
+            cuerpo.innerHTML = '<tr><td colspan="9" class="text-center" style="color:var(--bad);">Error al cargar.</td></tr>';
+        }
+    }
+
+    async function cancelar(idVacacion) {
+        const ok = await showConfirm('¿Cancelar esta solicitud? Queda registrada como cancelada, no se borra.',
+            { type: 'danger', title: 'Cancelar solicitud', confirmText: 'Sí, cancelar' });
+        if (!ok) return;
+        const res = await fetch('/api/vacaciones/' + idVacacion, { method: 'DELETE' });
+        const json = await res.json();
+        showAlert(json.message, json.success ? 'success' : 'danger');
+        if (json.success) { verHistorial(empleadoHistorial); cargarSaldos(); }
+    }
+
+    // --- Tabla de días ------------------------------------------------
+    async function abrirTablaDias() {
+        document.getElementById('panelTablaDias').style.display = 'block';
+        const cuerpo = document.getElementById('cuerpoTablaDias');
+        cuerpo.innerHTML = '<tr><td colspan="3" class="text-center hint">Cargando...</td></tr>';
+        try {
+            const res = await fetch('/api/vacaciones-catalogo-dias');
+            const json = await res.json();
+            cuerpo.innerHTML = '';
+            (json.data || []).forEach(f => agregarRenglonDias(f.ANIOS_DESDE, f.DIAS));
+        } catch (e) {
+            cuerpo.innerHTML = '<tr><td colspan="3" class="text-center" style="color:var(--bad);">Error al cargar.</td></tr>';
+        }
+    }
+
+    function agregarRenglonDias(anios, dias) {
+        const cuerpo = document.getElementById('cuerpoTablaDias');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="number" class="col-anios" min="1" step="1" value="${anios != null ? escapeHtml(anios) : ''}"></td>
+            <td><input type="number" class="col-dias" min="0" step="1" value="${dias != null ? escapeHtml(dias) : ''}"></td>
+            <td class="text-center"><button type="button" class="ghost" onclick="this.closest('tr').remove()">✕</button></td>`;
+        cuerpo.appendChild(tr);
+    }
+
+    async function guardarTablaDias() {
+        const renglones = [...document.querySelectorAll('#cuerpoTablaDias tr')].map(tr => ({
+            ANIOS_DESDE: tr.querySelector('.col-anios').value,
+            DIAS: tr.querySelector('.col-dias').value
+        })).filter(r => r.ANIOS_DESDE !== '' && r.DIAS !== '');
+
+        if (!renglones.length) return showAlert('La tabla no puede quedar vacía.', 'danger');
+
+        const ok = await showConfirm(
+            'Esto cambia los días que le tocan a todo el personal. ¿Guardar la tabla?',
+            { title: 'Guardar tabla de días', confirmText: 'Guardar' });
+        if (!ok) return;
+
+        const res = await fetch('/api/vacaciones-catalogo-dias', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ renglones })
+        });
+        const json = await res.json();
+        showAlert(json.message, json.success ? 'success' : 'danger');
+        if (json.success) cargarSaldos();
+    }
+
+    cargarSaldos();
+</script>
+</body>
+</html>

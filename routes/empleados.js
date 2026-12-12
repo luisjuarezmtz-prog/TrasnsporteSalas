@@ -104,6 +104,7 @@ router.get('/empleados-consulta', (req, res) => {
             e.SALARY,
             e.BIRTHPLACE,
             e.BIRTHDAY,
+            e.FECHA_INGRESO,
             e.STATE,
             e.STREET,
             e.EXTERIOR_NUMBER,
@@ -179,16 +180,16 @@ router.post('/empleados', (req, res) => {
         INSERT INTO employees (
             ID_EMPLOYEE_TYPE, ID_CONTRACT_TYPE, ID_EDUCATION, ID_GENDER, STATUS, OPERADOR,
             FIRST_NAME, MIDDLE_NAME, PARENTAL_LAST, MOTHER_LAST, RFC, CURP, MAIL, IMSS, SALARY,
-            BIRTHPLACE, BIRTHDAY, STATE, STREET, EXTERIOR_NUMBER, INTERIOR_NUMBER, COLONIA, CITY,
+            BIRTHPLACE, BIRTHDAY, FECHA_INGRESO, STATE, STREET, EXTERIOR_NUMBER, INTERIOR_NUMBER, COLONIA, CITY,
             POST_CODE, CELL_PHONE, HOME_PHONE, EMERGENCY_CONTACT, EMERGENCY_NUMBER
-        ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
   const valores = [
     d.id_employee_type || null, d.id_contract_type || null, d.id_education || null, d.id_gender || null,
     d.operador ? 1 : 0,
     d.first_name || '', d.middle_name || '', d.parental_last || '', d.mother_last || '',
     d.rfc || '', d.curp || '', d.mail || '', d.imss || '', d.salary || null,
-    d.birthplace || '', d.birthday || null, d.state || '', d.street || '',
+    d.birthplace || '', d.birthday || null, d.fecha_ingreso || null, d.state || '', d.street || '',
     d.exterior_number || '', d.interior_number || '', d.colonia || '', d.city || '',
     d.post_code || null, d.cell_phone || '', d.home_phone || '',
     d.emergency_contact || '', d.emergency_number || ''
@@ -216,7 +217,7 @@ router.put('/empleados/:id', (req, res) => {
         UPDATE employees SET
             ID_EMPLOYEE_TYPE = ?, ID_CONTRACT_TYPE = ?, ID_EDUCATION = ?, ID_GENDER = ?, OPERADOR = ?,
             FIRST_NAME = ?, MIDDLE_NAME = ?, PARENTAL_LAST = ?, MOTHER_LAST = ?, RFC = ?, CURP = ?,
-            MAIL = ?, IMSS = ?, SALARY = ?, BIRTHPLACE = ?, BIRTHDAY = ?, STATE = ?, STREET = ?,
+            MAIL = ?, IMSS = ?, SALARY = ?, BIRTHPLACE = ?, BIRTHDAY = ?, FECHA_INGRESO = ?, STATE = ?, STREET = ?,
             EXTERIOR_NUMBER = ?, INTERIOR_NUMBER = ?, COLONIA = ?, CITY = ?, POST_CODE = ?,
             CELL_PHONE = ?, HOME_PHONE = ?, EMERGENCY_CONTACT = ?, EMERGENCY_NUMBER = ?
         WHERE ID_EMPLOYEE = ?`;
@@ -226,7 +227,7 @@ router.put('/empleados/:id', (req, res) => {
     d.operador ? 1 : 0,
     d.first_name || '', d.middle_name || '', d.parental_last || '', d.mother_last || '',
     d.rfc || '', d.curp || '', d.mail || '', d.imss || '', d.salary || null,
-    d.birthplace || '', d.birthday || null, d.state || '', d.street || '',
+    d.birthplace || '', d.birthday || null, d.fecha_ingreso || null, d.state || '', d.street || '',
     d.exterior_number || '', d.interior_number || '', d.colonia || '', d.city || '',
     d.post_code || null, d.cell_phone || '', d.home_phone || '',
     d.emergency_contact || '', d.emergency_number || '',

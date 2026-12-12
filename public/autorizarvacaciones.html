@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/sesion.js"></script>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autorización de Vacaciones - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="js/ui-alert.js"></script>
+</head>
+<body>
+
+    <div class="brand">
+        <h1>Autorización de Vacaciones</h1>
+        <a href="dashboard.html" class="link-plain tag">← Volver a menú</a>
+    </div>
+
+    <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <h2 style="margin:0;">Solicitudes pendientes</h2>
+            <button type="button" class="ghost" onclick="cargarPendientes()">↻ Actualizar</button>
+        </div>
+
+        <p class="hint" style="margin:8px 0 0;">
+            Las que se pasan de los días disponibles salen marcadas en rojo. No están bloqueadas:
+            si la dirección decide adelantar días, se autorizan y queda constancia de quién lo hizo.
+        </p>
+
+        <table class="table" style="margin-top:12px;">
+            <thead>
+                <tr>
+                    <th>Empleado</th>
+                    <th class="text-center">Ingreso</th>
+                    <th class="text-center">Año serv.</th>
+                    <th class="text-center">Del</th>
+                    <th class="text-center">Al</th>
+                    <th class="text-center">Días</th>
+                    <th class="text-center">Disponibles</th>
+                    <th>Motivo</th>
+                    <th>Solicitó</th>
+                    <th class="text-center">Acciones</th>
+                </tr>
+            </thead>
+            <tbody id="cuerpoPendientes">
+                <tr><td colspan="10" class="text-center hint">Cargando solicitudes...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    let pendientes = [];
+
+    async function cargarPendientes() {
+        const cuerpo = document.getElementById('cuerpoPendientes');
+        cuerpo.innerHTML = '<tr><td colspan="10" class="text-center hint">Cargando solicitudes...</td></tr>';
+        try {
+            const res = await fetch('/api/vacaciones/pendientes');
+            const json = await res.json();
+            if (!json.success) throw new Error(json.message);
+            pendientes = json.data || [];
+
+            if (!pendientes.length) {
+                cuerpo.innerHTML = '<tr><td colspan="10" class="text-center hint">No hay solicitudes pendientes.</td></tr>';
+                return;
+            }
+
+            cuerpo.innerHTML = pendientes.map(f => `
+                <tr${f.EXCEDE ? ' style="background:rgba(220,53,69,.08);"' : ''}>
+                    <td>${escapeHtml(f.EMPLEADO)}</td>
+                    <td class="text-center hint">${escapeHtml(f.FECHA_INGRESO)}</td>
+                    <td class="text-center">${escapeHtml(f.ANIO_SERVICIO)}</td>
+                    <td class="text-center hint">${escapeHtml(f.FECHA_INICIO)}</td>
+                    <td class="text-center hint">${escapeHtml(f.FECHA_FIN)}</td>
+                    <td class="text-center" style="font-weight:700;">${escapeHtml(f.DIAS)}</td>
+                    <td class="text-center" style="color:${f.EXCEDE ? 'var(--bad)' : 'var(--ok)'};font-weight:600;">
+                        ${escapeHtml(f.DIAS_DISPONIBLES)}${f.EXCEDE ? ' ⚠️' : ''}
+                    </td>
+                    <td>${escapeHtml(f.MOTIVO || '')}</td>
+                    <td class="hint">${escapeHtml(f.USUARIO_SOLICITA || '')}</td>
+                    <td class="text-center" style="white-space:nowrap;">
+                        <button type="button" class="primary" onclick="resolver(${f.ID_VACACION}, true)">✅ Autorizar</button>
+                        <button type="button" class="ghost" onclick="resolver(${f.ID_VACACION}, false)">✖ Rechazar</button>
+                    </td>
+                </tr>`).join('');
+        } catch (e) {
+            cuerpo.innerHTML = '<tr><td colspan="10" class="text-center" style="color:var(--bad);">Error al cargar las solicitudes.</td></tr>';
+        }
+    }
+
+    async function resolver(idVacacion, autorizar) {
+        const f = pendientes.find(x => x.ID_VACACION === idVacacion);
+        if (!f) return;
+
+        let mensaje = (autorizar ? 'Autorizar ' : 'Rechazar ') + f.DIAS +
+            ' días de ' + f.EMPLEADO + ', del ' + f.FECHA_INICIO + ' al ' + f.FECHA_FIN + '.';
+        if (autorizar && f.EXCEDE) {
+            mensaje += ' OJO: solo tiene ' + f.DIAS_DISPONIBLES +
+                ' días disponibles, así que quedará con saldo negativo.';
+        }
+
+        const ok = await showConfirm(mensaje, {
+            type: autorizar ? (f.EXCEDE ? 'danger' : 'success') : 'danger',
+            title: autorizar ? 'Autorizar vacaciones' : 'Rechazar solicitud',
+            confirmText: autorizar ? 'Sí, autorizar' : 'Sí, rechazar'
+        });
+        if (!ok) return;
+
+        try {
+            const res = await fetch('/api/vacaciones/' + idVacacion + '/autorizar', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ autorizar: autorizar })
+            });
+            const json = await res.json();
+            showAlert(json.message, json.success ? 'success' : 'danger');
+            cargarPendientes();
+        } catch (e) {
+            showAlert('Error de conexión con el servidor.', 'danger');
+        }
+    }
+
+    cargarPendientes();
+</script>
+</body>
+</html>
