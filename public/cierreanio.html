@@ -82,13 +82,14 @@
                     <th class="text-center">Deuda</th>
                     <th class="text-center">Aplicado</th>
                     <th class="text-center">Arrastrado</th>
+                    <th class="text-center">Ya no se cobra</th>
                     <th class="text-center">Entregado</th>
                     <th>Lo hizo</th>
                     <th class="text-center">Fecha</th>
                 </tr>
             </thead>
             <tbody id="cuerpoHistorial">
-                <tr><td colspan="10" class="text-center hint">Cargando...</td></tr>
+                <tr><td colspan="11" class="text-center hint">Cargando...</td></tr>
             </tbody>
         </table>
     </div>
@@ -174,9 +175,10 @@
             let decision = '<span class="hint">La caja cubre su deuda exacta.</span>';
 
             if (p.FALTANTE > 0) {
-                decision = `<select class="dec-deuda" data-id="${p.ID_PERSONA}">
+                decision = `<select class="dec-deuda" data-id="${p.ID_PERSONA}" onchange="marcarCondonado(this)">
                         <option value="ARRASTRAR">Pasa al año nuevo como préstamo</option>
                         <option value="DEJAR">Dejar abierto el préstamo actual</option>
+                        <option value="CERRAR">Cerrar el préstamo (ya no se le cobra)</option>
                     </select>`;
             } else if (p.SOBRANTE > 0) {
                 decision = `<select class="dec-sobrante" data-id="${p.ID_PERSONA}">
@@ -199,6 +201,25 @@
         }).join('');
     }
 
+    // Que se vea de inmediato cuando alguien elige dejar de cobrar: es
+    // la unica opcion del cierre en la que la empresa pierde dinero.
+    function marcarCondonado(sel) {
+        const tr = sel.closest('tr');
+        const condona = sel.value === 'CERRAR';
+        tr.style.background = condona ? 'rgba(220,53,69,.10)' : '';
+        let nota = tr.querySelector('.nota-condona');
+        if (condona && !nota) {
+            nota = document.createElement('small');
+            nota.className = 'nota-condona hint';
+            nota.style.color = 'var(--bad)';
+            nota.style.display = 'block';
+            nota.innerText = 'Ya no se le cobrara este saldo.';
+            sel.parentNode.appendChild(nota);
+        } else if (!condona && nota) {
+            nota.remove();
+        }
+    }
+
     function juntarDecisiones() {
         const mapa = new Map();
         const tomar = id => {
@@ -215,12 +236,26 @@
         const ambito = document.getElementById('selAmbito').value;
         const quien = ambito === 'EMPLEADOS' ? 'empleados' : 'personal externo';
 
+        const decisiones = juntarDecisiones();
+        const porPersona = new Map(decisiones.map(d => [d.id_persona, d]));
         const conFaltante = previo.filter(p => p.FALTANTE > 0).length;
         const conSobrante = previo.filter(p => p.SOBRANTE > 0).length;
 
+        const condonados = previo.filter(p => p.FALTANTE > 0 &&
+            (porPersona.get(p.ID_PERSONA) || {}).accion_deuda === 'CERRAR');
+        const montoCondonado = condonados.reduce((a, p) => a + p.FALTANTE, 0);
+
         let aviso = 'Va a cerrar ' + anio + ' para ' + quien + ': ' + previo.length + ' personas.';
-        if (conFaltante) aviso += ' ' + conFaltante + ' no alcanzan a cubrir su préstamo.';
-        if (conSobrante) aviso += ' ' + conSobrante + ' tienen sobrante.';
+        if (conFaltante) aviso += ' ' + conFaltante + (conFaltante === 1 ? ' no alcanza' : ' no alcanzan') + ' a cubrir su préstamo.';
+        if (conSobrante) aviso += ' ' + conSobrante + (conSobrante === 1 ? ' tiene' : ' tienen') + ' sobrante.';
+        if (condonados.length) {
+            const uno = condonados.length === 1;
+            aviso += ' OJO: a ' + condonados.length +
+                (uno ? ' persona se le va a cerrar su préstamo debiendo '
+                     : ' personas se les va a cerrar su préstamo debiendo ') +
+                dinero(montoCondonado) + ' en total, que la empresa ya no ' +
+                (uno ? 'le' : 'les') + ' va a cobrar.';
+        }
         aviso += ' Esto registra abonos y crea préstamos y cajas del año siguiente. No se puede deshacer desde el sistema.';
 
         const ok = await showConfirm(aviso, {
@@ -234,7 +269,7 @@
             const res = await fetch('/api/cierre-anio', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ anio, ambito, decisiones: juntarDecisiones() })
+                body: JSON.stringify({ anio, ambito, decisiones })
             });
             const j = await res.json();
             showAlert(j.message, j.success ? 'success' : 'danger');
@@ -252,7 +287,7 @@
             const j = await (await fetch('/api/cierre-anio/estado')).json();
             const filas = j.data || [];
             if (!filas.length) {
-                cuerpo.innerHTML = '<tr><td colspan="10" class="text-center hint">Todavía no se ha cerrado ningún año.</td></tr>';
+                cuerpo.innerHTML = '<tr><td colspan="11" class="text-center hint">Todavía no se ha cerrado ningún año.</td></tr>';
                 return;
             }
             cuerpo.innerHTML = filas.map(f => `<tr>
@@ -263,12 +298,13 @@
                 <td class="text-center">${dinero(f.TOTAL_DEUDA)}</td>
                 <td class="text-center" style="color:var(--ok);">${dinero(f.TOTAL_APLICADO)}</td>
                 <td class="text-center">${dinero(f.TOTAL_ARRASTRADO)}</td>
+                <td class="text-center"${Number(f.TOTAL_CONDONADO) > 0 ? ' style="color:var(--bad);font-weight:700;"' : ''}>${dinero(f.TOTAL_CONDONADO)}</td>
                 <td class="text-center">${dinero(f.TOTAL_ENTREGADO)}</td>
                 <td class="hint">${escapeHtml(f.USUARIO || '')}</td>
                 <td class="text-center hint">${new Date(f.FECHA_CIERRE).toLocaleDateString('es-MX')}</td>
             </tr>`).join('');
         } catch (e) {
-            cuerpo.innerHTML = '<tr><td colspan="10" class="text-center" style="color:var(--bad);">Error al cargar.</td></tr>';
+            cuerpo.innerHTML = '<tr><td colspan="11" class="text-center" style="color:var(--bad);">Error al cargar.</td></tr>';
         }
     }
 

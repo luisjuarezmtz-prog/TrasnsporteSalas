@@ -31,8 +31,14 @@
 --
 -- 4. LA DECISIÓN DE CADA PERSONA SE GUARDA. Lo pidió así el cliente:
 --    cuando la caja no alcanza, quien cierra decide caso por caso si la
---    deuda pasa al año nuevo como préstamo o si el préstamo viejo se
---    queda abierto. Guardar solo el resultado perdería el porqué.
+--    deuda pasa al año nuevo como préstamo, si el préstamo viejo se
+--    queda abierto, o si se cierra aunque quede debiendo. Guardar solo
+--    el resultado perdería el porqué.
+--
+--    Esa tercera opción es la única que hace que la empresa deje de
+--    cobrar un saldo, por eso tiene su propio total (TOTAL_CONDONADO) y
+--    no se mezcla con lo arrastrado: son cosas distintas y a fin de año
+--    alguien va a preguntar cuánto se perdonó.
 --
 -- 5. NO SE BORRA NI SE PONE EN CERO LA CAJA DEL AÑO QUE SE CIERRA. Es el
 --    registro de lo que esa persona ahorró ese año. El cierre crea la
@@ -61,10 +67,24 @@ CREATE TABLE IF NOT EXISTS cierre_anio (
   TOTAL_DEUDA      INT         NOT NULL DEFAULT 0,
   TOTAL_APLICADO   INT         NOT NULL DEFAULT 0,
   TOTAL_ARRASTRADO INT         NOT NULL DEFAULT 0,
+  TOTAL_CONDONADO  INT         NOT NULL DEFAULT 0,
   TOTAL_ENTREGADO  INT         NOT NULL DEFAULT 0,
   -- Esta llave es la que de verdad impide cerrar el mismo año dos veces.
   UNIQUE KEY uq_cierre_anio_ambito (ANIO, AMBITO)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- La columna llegó después de la primera versión de este archivo: en la
+-- base donde la tabla ya existe hay que agregarla aparte.
+SET @falta := (SELECT COUNT(*) = 0 FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'cierre_anio' AND COLUMN_NAME = 'TOTAL_CONDONADO');
+
+SET @sql := IF(@falta,
+  'ALTER TABLE cierre_anio ADD COLUMN TOTAL_CONDONADO INT NOT NULL DEFAULT 0 AFTER TOTAL_ARRASTRADO',
+  'SELECT 1');
+PREPARE st FROM @sql;
+EXECUTE st;
+DEALLOCATE PREPARE st;
 
 -- ---------------------------------------------------------------------
 -- 2. Detalle: qué pasó con cada persona
@@ -81,7 +101,9 @@ CREATE TABLE IF NOT EXISTS cierre_anio_detalle (
   APLICADO           INT          NOT NULL DEFAULT 0,
   SOBRANTE           INT          NOT NULL DEFAULT 0,
   FALTANTE           INT          NOT NULL DEFAULT 0,
-  -- ARRASTRAR (pasa al año nuevo como préstamo) | DEJAR (el viejo sigue abierto)
+  -- ARRASTRAR (pasa al año nuevo como préstamo) | DEJAR (el viejo sigue
+  -- abierto) | CERRAR (se cierra el préstamo aunque quede debiendo: la
+  -- empresa deja de cobrar ese saldo)
   ACCION_DEUDA       VARCHAR(20)  NULL,
   -- ENTREGAR (se le devuelve) | NUEVA_CAJA (arranca su caja del año nuevo)
   ACCION_SOBRANTE    VARCHAR(20)  NULL,

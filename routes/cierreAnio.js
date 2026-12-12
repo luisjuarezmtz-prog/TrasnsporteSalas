@@ -25,6 +25,10 @@ const { conInteresAlDia } = require('../utils/interesExterno');
 const AMBITOS = ['EMPLEADOS', 'EXTERNOS'];
 const ARRASTRAR = 'ARRASTRAR';
 const DEJAR = 'DEJAR';
+// Cerrar el prestamo aunque quede debiendo: la empresa deja de cobrar
+// ese saldo. Es la unica decision del cierre que regala dinero, por eso
+// lleva su propio total y la pantalla lo dice con todas sus letras.
+const CERRAR = 'CERRAR';
 const ENTREGAR = 'ENTREGAR';
 const NUEVA_CAJA = 'NUEVA_CAJA';
 
@@ -185,7 +189,8 @@ router.get('/cierre-anio/estado', async (req, res) => {
   try {
     const [filas] = await dbPromesa.query(
       `SELECT ID_CIERRE, ANIO, AMBITO, USUARIO, FECHA_CIERRE, TOTAL_PERSONAS,
-              TOTAL_CAJA, TOTAL_DEUDA, TOTAL_APLICADO, TOTAL_ARRASTRADO, TOTAL_ENTREGADO
+              TOTAL_CAJA, TOTAL_DEUDA, TOTAL_APLICADO, TOTAL_ARRASTRADO,
+              TOTAL_CONDONADO, TOTAL_ENTREGADO
          FROM cierre_anio ORDER BY ANIO DESC, AMBITO ASC`);
     res.json({ success: true, data: filas });
   } catch (error) {
@@ -277,8 +282,9 @@ router.post('/cierre-anio', async (req, res) => {
   // Solo decisiones, nunca montos: los montos se recalculan aquí dentro.
   const decisiones = new Map();
   for (const d of (Array.isArray(req.body.decisiones) ? req.body.decisiones : [])) {
+    const acc = String(d.accion_deuda || '').toUpperCase();
     decisiones.set(parseInt(d.id_persona, 10), {
-      deuda: d.accion_deuda === DEJAR ? DEJAR : ARRASTRAR,
+      deuda: [DEJAR, CERRAR].includes(acc) ? acc : ARRASTRAR,
       sobrante: d.accion_sobrante === ENTREGAR ? ENTREGAR : NUEVA_CAJA
     });
   }
@@ -338,7 +344,7 @@ router.post('/cierre-anio', async (req, res) => {
     let consecutivo = await siguienteConsecutivo(conexion, tablaPrestamos);
 
     const folioCierre = 'CIERRE-' + anio;
-    const totales = { personas: 0, caja: 0, deuda: 0, aplicado: 0, arrastrado: 0, entregado: 0 };
+    const totales = { personas: 0, caja: 0, deuda: 0, aplicado: 0, arrastrado: 0, condonado: 0, entregado: 0 };
 
     for (const f of filas) {
       const d = decisiones.get(f.ID_PERSONA) || { deuda: ARRASTRAR, sobrante: NUEVA_CAJA };
@@ -392,11 +398,15 @@ router.post('/cierre-anio', async (req, res) => {
       // prestamo por el total. Crear uno por cada prestamo viejo dejaria
       // a la persona con dos o tres activos otra vez, que es justo el
       // desorden que el alta de prestamos se dedica a evitar.
-      if (faltanteTotal > 0 && d.deuda === ARRASTRAR) {
+      // ARRASTRAR y CERRAR cierran igual los prestamos viejos; lo que
+      // los separa es que solo ARRASTRAR abre uno nuevo por el saldo.
+      if (faltanteTotal > 0 && (d.deuda === ARRASTRAR || d.deuda === CERRAR)) {
         await conexion.query(
           'UPDATE ' + tablaPrestamos + ' SET ESTATUS = 0 WHERE ID_PRESTAMO IN (?)',
           [pendientes.map(p => p.ID_PRESTAMO)]);
+      }
 
+      if (faltanteTotal > 0 && d.deuda === ARRASTRAR) {
         const folioNuevo = prefijo + String(consecutivo++).padStart(5, '0');
         let nuevo;
         if (esEmpleados) {
@@ -464,15 +474,16 @@ router.post('/cierre-anio', async (req, res) => {
       totales.deuda += f.DEUDA;
       totales.aplicado += aplicadoTotal;
       if (faltanteTotal > 0 && d.deuda === ARRASTRAR) totales.arrastrado += faltanteTotal;
+      if (faltanteTotal > 0 && d.deuda === CERRAR) totales.condonado += faltanteTotal;
       if (sobrante > 0 && d.sobrante === ENTREGAR) totales.entregado += sobrante;
     }
 
     await conexion.query(
       `UPDATE cierre_anio SET TOTAL_PERSONAS = ?, TOTAL_CAJA = ?, TOTAL_DEUDA = ?,
-              TOTAL_APLICADO = ?, TOTAL_ARRASTRADO = ?, TOTAL_ENTREGADO = ?
+              TOTAL_APLICADO = ?, TOTAL_ARRASTRADO = ?, TOTAL_CONDONADO = ?, TOTAL_ENTREGADO = ?
         WHERE ID_CIERRE = ?`,
       [totales.personas, totales.caja, totales.deuda, totales.aplicado,
-       totales.arrastrado, totales.entregado, idCierre]);
+       totales.arrastrado, totales.condonado, totales.entregado, idCierre]);
 
     await conexion.commit();
 
