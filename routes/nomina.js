@@ -34,6 +34,7 @@ function obtenerDetalleNomina(ids, callback) {
             CONCAT(e.FIRST_NAME, ' ', e.PARENTAL_LAST) AS EMPLEADO,
             p.FOLIO,
             p.NET_SALARY,
+            p.AGUINALDO,
             p.CASHIER_DISCOUNT,
             p.INTERESES,
             p.DESCUENTO_VENTA,
@@ -251,6 +252,7 @@ router.get('/consultar-payroll/:folio', (req, res) => {
     p.PERIOD_END,
     p.GROSS_SALARY,
     p.TOTAL_BONUSES,
+    p.AGUINALDO,
     ch.monto  AS CASHIER_DISCOUNT,
     p.DISCOUNT_LOANS_ABSENCES,
     p.INTERESES,
@@ -312,7 +314,7 @@ WHERE p.FOLIO = ?`;
 // --- RUTA 21: ACTUALIZAR REGISTRO INDIVIDUAL DE NÓMINA ---
 router.put('/actualizar-registro-payroll', (req, res) => {
   const {
-    id_payroll, id_pstatus, gross_salary, total_bonuses,
+    id_payroll, id_pstatus, gross_salary, total_bonuses, aguinaldo,
     cashier_discount, discount_loans_absences, interes, ventas, montoabonar, net_salary,
     monto_restante, id_prestamo, monto_prestamo, folio
   } = req.body;
@@ -323,6 +325,7 @@ router.put('/actualizar-registro-payroll', (req, res) => {
             ID_PSTATUS = ?,
             GROSS_SALARY = ?,
             TOTAL_BONUSES = ?,
+            AGUINALDO = ?,
             CASHIER_DISCOUNT = ?,
             DISCOUNT_LOANS_ABSENCES = ?,
             INTERESES = ?,
@@ -332,7 +335,7 @@ router.put('/actualizar-registro-payroll', (req, res) => {
         WHERE ID_PAYROLL = ? AND ID_DISPERSION IS NULL`;
 
   db.query(queryUpdate, [
-    id_pstatus, gross_salary, total_bonuses,
+    id_pstatus, gross_salary, total_bonuses, parseFloat(aguinaldo) || 0,
     cashier_discount, discount_loans_absences, interes, ventas, montoabonar, net_salary,
     id_payroll
   ], (err, resultado) => {
@@ -527,6 +530,7 @@ router.get('/nomina-pendiente-autorizacion', (req, res) => {
             p.PERIOD_END,
             p.GROSS_SALARY,
             p.TOTAL_BONUSES,
+            p.AGUINALDO,
             p.CASHIER_DISCOUNT,
             p.DISCOUNT_LOANS_ABSENCES,
             p.INTERESES,

@@ -82,6 +82,10 @@
                             <input type="number" id="edit_bonus" oninput="recalcularNeto()">
                         </div>
                     </div>
+                    <div class="field" style="margin-bottom:14px;">
+                        <label>Aguinaldo (+)</label>
+                        <input type="number" id="edit_aguinaldo" step="0.01" min="0" oninput="recalcularNeto()">
+                    </div>
                     <div class="grid grid-2" style="margin-bottom:14px;">
                         <div class="field">
                             <label>Caja Ahorro (-)</label>
@@ -282,6 +286,7 @@ const fFin = item.PERIOD_END ? new Date(item.PERIOD_END).toLocaleDateString() : 
         document.getElementById('edit_status').value = datos.ID_PSTATUS;
         document.getElementById('edit_gross').value = datos.GROSS_SALARY;
         document.getElementById('edit_bonus').value = datos.TOTAL_BONUSES;
+        document.getElementById('edit_aguinaldo').value = datos.AGUINALDO || 0;
         document.getElementById('edit_caja').value = datos.CASHIER_DISCOUNT;
         document.getElementById('edit_prestamos').value = datos.DISCOUNT_LOANS_ABSENCES;
         const monto = parseFloat(datos.MONTO_RESTANTE) || 0;
@@ -306,7 +311,9 @@ const fFin = item.PERIOD_END ? new Date(item.PERIOD_END).toLocaleDateString() : 
         const interes = parseFloat(document.getElementById('edit_intereses').value) || 0;
         const ventas = parseFloat(document.getElementById('edit_ventas').value) || 0;
         const montoprestamo = parseFloat(document.getElementById('edit_montoabonar').value) || 0;
-        const neto = (gross + bonus) - (caja + prest + interes + ventas+montoprestamo);
+        // El aguinaldo suma, no resta: va del lado del sueldo y los bonos.
+        const aguinaldo = parseFloat(document.getElementById('edit_aguinaldo').value) || 0;
+        const neto = (gross + bonus + aguinaldo) - (caja + prest + interes + ventas + montoprestamo);
         document.getElementById('edit_neto').value = neto.toFixed(2);
     }
 
@@ -319,6 +326,7 @@ const fFin = item.PERIOD_END ? new Date(item.PERIOD_END).toLocaleDateString() : 
         id_pstatus: document.getElementById('edit_status').value,
         gross_salary: parseFloat(document.getElementById('edit_gross').value) || 0,
         total_bonuses: parseFloat(document.getElementById('edit_bonus').value) || 0, // <--- Esto evita el error
+        aguinaldo: parseFloat(document.getElementById('edit_aguinaldo').value) || 0,
         cashier_discount: parseFloat(document.getElementById('edit_caja').value) || 0,
         discount_loans_absences: parseFloat(document.getElementById('edit_prestamos').value) || 0,
         interes: parseFloat(document.getElementById('edit_intereses').value) || 0,

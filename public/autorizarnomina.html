@@ -41,6 +41,7 @@
                 <th>Periodo</th>
                 <th>Bruto</th>
                 <th>Bonos</th>
+                <th>Aguinaldo</th>
                 <th>Caja</th>
                 <th>Préstamo</th>
                 <th>Intereses</th>
@@ -49,7 +50,7 @@
             </tr>
         </thead>
         <tbody id="tablaCuerpo">
-            <tr><td colspan="13" class="text-center hint">Cargando registros pendientes...</td></tr>
+            <tr><td colspan="14" class="text-center hint">Cargando registros pendientes...</td></tr>
         </tbody>
     </table>
 </div>
@@ -64,7 +65,7 @@
 
     function cargarPendientes() {
         const cuerpo = document.getElementById('tablaCuerpo');
-        cuerpo.innerHTML = '<tr><td colspan="13" class="text-center hint">Cargando registros pendientes...</td></tr>';
+        cuerpo.innerHTML = '<tr><td colspan="14" class="text-center hint">Cargando registros pendientes...</td></tr>';
         ocultarBotonMasivo();
 
         fetch('/api/nomina-pendiente-autorizacion')
@@ -73,7 +74,7 @@
                 cuerpo.innerHTML = '';
 
                 if (!res.success || res.data.length === 0) {
-                    cuerpo.innerHTML = '<tr><td colspan="13" class="text-center hint">No hay registros pendientes de autorización.</td></tr>';
+                    cuerpo.innerHTML = '<tr><td colspan="14" class="text-center hint">No hay registros pendientes de autorización.</td></tr>';
                     return;
                 }
 
@@ -92,6 +93,7 @@
                             <td class="hint">${fInicio} - ${fFin}</td>
                             <td>$${escapeHtml(item.GROSS_SALARY)}</td>
                             <td>$${escapeHtml(item.TOTAL_BONUSES)}</td>
+                            <td${Number(item.AGUINALDO) > 0 ? ' style="font-weight:700;color:var(--ok);"' : ''}>$${escapeHtml(item.AGUINALDO || 0)}</td>
                             <td>$${escapeHtml(item.CASHIER_DISCOUNT)}</td>
                             <td>$${escapeHtml(item.DISCOUNT_LOANS_ABSENCES)}</td>
                             <td>$${escapeHtml(item.INTERESES)}</td>
@@ -103,7 +105,7 @@
             })
             .catch(err => {
                 console.error("Error:", err);
-                cuerpo.innerHTML = '<tr><td colspan="13" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
+                cuerpo.innerHTML = '<tr><td colspan="14" class="text-center" style="color:var(--bad);">Error al conectar con el servidor.</td></tr>';
             });
     }
 
