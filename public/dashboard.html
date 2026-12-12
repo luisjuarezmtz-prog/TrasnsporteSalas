@@ -177,10 +177,12 @@
                     <div class="stat-card"><div class="stat-label">Gastos de Viajes</div><div id="rv-gastos" class="stat-value bad">—</div></div>
                     <div class="stat-card"><div class="stat-label">Movimientos</div><div id="rv-movimientos" class="stat-value bad">—</div></div>
                     <div class="stat-card"><div class="stat-label">Nómina</div><div id="rv-nomina" class="stat-value bad">—</div></div>
+                    <div class="stat-card" title="Cuentas por pagar ya pagadas, sin IVA."><div class="stat-label">Cuentas por Pagar</div><div id="rv-proveedores" class="stat-value bad">—</div></div>
                     <div class="stat-card"><div class="stat-label">Gasto Total</div><div id="rv-gastos-totales" class="stat-value bad">—</div></div>
                     <div class="stat-card"><div class="stat-label">Utilidad Real</div><div id="rv-utilidad" class="stat-value amber">—</div></div>
                 </div>
-                <p class="hint" style="margin:0 0 18px;">La utilidad real descuenta los tres gastos: lo que costaron los viajes, los movimientos pagados a los operadores y la nómina (neto dispersado por fecha de pago, incluyendo folios sin autorizar).</p>
+                <p class="hint" style="margin:0 0 18px;">La utilidad real descuenta los cuatro gastos: lo que costaron los viajes, los movimientos pagados a los operadores, la nómina (neto dispersado por fecha de pago, incluyendo folios sin autorizar) y las cuentas por pagar <strong>ya pagadas</strong> — las solicitudes de pago único y cada exhibición de un recurrente que ya salió del banco. Las solicitudes autorizadas pero todavía no pagadas no cuentan.<br>
+                    Las cuentas por pagar entran <strong>sin IVA</strong>, porque el ingreso de los viajes también es sin IVA: así se comparan contra la misma base. <span id="rv-proveedores-iva"></span></p>
                 <div class="grid grid-2" style="gap:24px;">
                     <div>
                         <p class="hint" style="text-transform:uppercase;font-family:var(--mono);margin-bottom:8px;">Viajes por Estatus</p>
@@ -442,9 +444,21 @@
             document.getElementById('rv-gastos').textContent = formatMoney(datos.totales.gastos);
             document.getElementById('rv-movimientos').textContent = formatMoney(datos.totales.movimientos);
             document.getElementById('rv-nomina').textContent = formatMoney(datos.totales.nomina);
+            document.getElementById('rv-proveedores').textContent = formatMoney(datos.totales.proveedores);
             document.getElementById('rv-gastos-totales').textContent = formatMoney(datos.totales.gastosTotales);
-            // La utilidad descuenta gasto de viajes + movimientos + nómina.
+            // La utilidad descuenta gasto de viajes + movimientos + nómina
+            // + cuentas por pagar pagadas. El servidor ya los sumó todos en
+            // gastosTotales: aquí no se vuelve a sumar nada, para que no
+            // haya dos fórmulas que se puedan separar.
             document.getElementById('rv-utilidad').textContent = formatMoney((parseFloat(datos.totales.ingresos) || 0) - (parseFloat(datos.totales.gastosTotales) || 0));
+
+            // El IVA no entra en la utilidad pero sí salió del banco, y
+            // alguien que compare este tablero contra el estado de cuenta
+            // necesita ver de dónde sale la diferencia.
+            const iva = parseFloat(datos.totales.proveedoresIva) || 0;
+            document.getElementById('rv-proveedores-iva').textContent = iva > 0
+                ? `Del banco salieron ${formatMoney((parseFloat(datos.totales.proveedores) || 0) + iva)} en total: ${formatMoney(iva)} de eso fue IVA.`
+                : '';
 
             dibujarGrafica('chartViajesEstatus', {
                 type: 'doughnut',
@@ -472,7 +486,8 @@
                         { label: 'Ingresos', data: datos.porDia.map(r => r.ingresos), backgroundColor: colores[0] },
                         { label: 'Gastos', data: datos.porDia.map(r => r.gastos), backgroundColor: colores[1] },
                         { label: 'Nómina', data: datos.porDia.map(r => r.nomina), backgroundColor: colores[4] },
-                        { label: 'Movimientos', data: datos.porDia.map(r => r.movimientos), backgroundColor: colores[2] }
+                        { label: 'Movimientos', data: datos.porDia.map(r => r.movimientos), backgroundColor: colores[2] },
+                        { label: 'Cuentas por pagar', data: datos.porDia.map(r => r.proveedores), backgroundColor: colores[3] }
                     ]
                 },
                 options: { scales: opcionesEjes(), plugins: opcionesLeyenda(true) }

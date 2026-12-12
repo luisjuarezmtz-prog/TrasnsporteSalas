@@ -323,7 +323,9 @@ router.get('/dashboard-resumen', async (req, res) => {
       [nominaRows],
       [nominaPorDia],
       [movimientosRows],
-      [movimientosPorDia]
+      [movimientosPorDia],
+      [proveedoresRows],
+      [proveedoresPorDia]
     ] = await Promise.all([
       dbPromesa.query(
         `SELECT
@@ -433,6 +435,65 @@ router.get('/dashboard-resumen', async (req, res) => {
          GROUP BY MOVEMENT_DATE
          ORDER BY MOVEMENT_DATE ASC`,
         rango
+      ),
+      // CUENTAS POR PAGAR YA PAGADAS. Hay dos caminos de pago y los dos
+      // cuentan, porque si solo se tomara el primero las igualas y
+      // arrendamientos -- que son justo el gasto fijo del mes --
+      // quedarian invisibles en la utilidad:
+      //   1. Pago UNICO: la solicitud misma pasa a PAGADA y guarda su
+      //      FECHA_PAGO.
+      //   2. Pago RECURRENTE: la solicitud se queda AUTORIZADA para
+      //      siempre y cada exhibicion se aplica desde Banco. Que una
+      //      exhibicion este pagada no se guarda en su renglon: se
+      //      deduce de que exista su movimiento de banco, igual que lo
+      //      hace el detalle en routes/pagosProveedores.js. La fecha
+      //      que cuenta es la del movimiento, no la programada.
+      //
+      // Se suma SUBTOTAL, no TOTAL: el ingreso de este mismo resumen es
+      // TRAVEL_COST, que es el subtotal de la factura (routes/cxc.js le
+      // suma el IVA encima para facturar). Restar el total con IVA
+      // contra un ingreso sin IVA inflaria el gasto un 16% y la
+      // utilidad saldria mas baja de lo que es.
+      //
+      // Cada exhibicion de un recurrente cobra el documento completo, no
+      // una parte, asi que su monto sin IVA es el SUBTOTAL del padre tal
+      // cual, sin tener que despejar el impuesto.
+      dbPromesa.query(
+        `SELECT COALESCE(SUM(monto), 0) AS proveedores,
+                COALESCE(SUM(impuesto), 0) AS proveedoresIva
+           FROM (
+             SELECT p.SUBTOTAL AS monto, p.IVA AS impuesto
+               FROM pagos_proveedores p
+              WHERE p.ESTATUS = 'PAGADA'
+                AND p.FECHA_PAGO BETWEEN ? AND ?
+             UNION ALL
+             SELECT p.SUBTOTAL AS monto, p.IVA AS impuesto
+               FROM pagos_proveedores_fechas f
+               INNER JOIN pagos_proveedores p ON p.ID_PAGO = f.ID_PAGO
+               INNER JOIN banco_movimientos m
+                       ON m.ID_ORIGEN = f.ID_FECHA AND m.ORIGEN = 'PAGO_RECURRENTE'
+              WHERE m.FECHA BETWEEN ? AND ?
+           ) t`,
+        [...rango, ...rango]
+      ),
+      dbPromesa.query(
+        `SELECT fecha, COALESCE(SUM(monto), 0) AS proveedores
+           FROM (
+             SELECT DATE_FORMAT(p.FECHA_PAGO, '%Y-%m-%d') AS fecha, p.SUBTOTAL AS monto
+               FROM pagos_proveedores p
+              WHERE p.ESTATUS = 'PAGADA'
+                AND p.FECHA_PAGO BETWEEN ? AND ?
+             UNION ALL
+             SELECT DATE_FORMAT(m.FECHA, '%Y-%m-%d') AS fecha, p.SUBTOTAL AS monto
+               FROM pagos_proveedores_fechas f
+               INNER JOIN pagos_proveedores p ON p.ID_PAGO = f.ID_PAGO
+               INNER JOIN banco_movimientos m
+                       ON m.ID_ORIGEN = f.ID_FECHA AND m.ORIGEN = 'PAGO_RECURRENTE'
+              WHERE m.FECHA BETWEEN ? AND ?
+           ) t
+          GROUP BY fecha
+          ORDER BY fecha ASC`,
+        [...rango, ...rango]
       )
     ]);
 
@@ -440,7 +501,7 @@ router.get('/dashboard-resumen', async (req, res) => {
     // de los viajes, PAYMENT_DATE de la nómina), así que se cruzan por
     // día: cualquier fecha que exista en una u otra aparece en la
     // gráfica, con 0 en la serie que no tuvo movimiento ese día.
-    const diaVacio = (fecha) => ({ fecha, ingresos: 0, gastos: 0, nomina: 0, movimientos: 0 });
+    const diaVacio = (fecha) => ({ fecha, ingresos: 0, gastos: 0, nomina: 0, movimientos: 0, proveedores: 0 });
 
     const dias = new Map();
     for (const fila of porDia) {
@@ -460,12 +521,19 @@ router.get('/dashboard-resumen', async (req, res) => {
       dia.movimientos = parseFloat(fila.movimientos) || 0;
       dias.set(fila.fecha, dia);
     }
+    for (const fila of proveedoresPorDia) {
+      const dia = dias.get(fila.fecha) || diaVacio(fila.fecha);
+      dia.proveedores = parseFloat(fila.proveedores) || 0;
+      dias.set(fila.fecha, dia);
+    }
     const porDiaConNomina = [...dias.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
 
     const totales = totalesRows[0] || { viajes: 0, ingresos: 0, gastos: 0 };
     const gastosViajes = parseFloat(totales.gastos) || 0;
     const nomina = parseFloat((nominaRows[0] || {}).nomina) || 0;
     const movimientos = parseFloat((movimientosRows[0] || {}).movimientos) || 0;
+    const proveedores = parseFloat((proveedoresRows[0] || {}).proveedores) || 0;
+    const proveedoresIva = parseFloat((proveedoresRows[0] || {}).proveedoresIva) || 0;
 
     res.json({
       success: true,
@@ -475,10 +543,16 @@ router.get('/dashboard-resumen', async (req, res) => {
         gastos: gastosViajes,
         nomina,
         movimientos,
+        proveedores,
+        // Se regresa aparte para poder decirlo en la pantalla: no entra
+        // en la utilidad, pero sí salió del banco, y la diferencia entre
+        // el gasto y lo que se pagó tiene que poder explicarse.
+        proveedoresIva,
         // Gasto real del periodo: lo que costaron los viajes, más la
         // nómina, más lo que se le pagó a los operadores por los
-        // movimientos de viaje.
-        gastosTotales: gastosViajes + nomina + movimientos
+        // movimientos de viaje, más las cuentas por pagar que ya se
+        // pagaron (sin IVA, para compararse contra un ingreso sin IVA).
+        gastosTotales: gastosViajes + nomina + movimientos + proveedores
       },
       porEstatus,
       porTipo,
