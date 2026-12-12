@@ -183,9 +183,10 @@
         doc.setFontSize(10);
         doc.text(`${c.ALIAS} — ${c.BANCO_NAME}${c.NUMERO_CUENTA ? ` · Cuenta ${c.NUMERO_CUENTA}` : ''}`, 40, 58);
         doc.text(`Periodo: ${estado.periodo.desde ? formatoFecha(estado.periodo.desde) : 'desde el inicio'} al ${estado.periodo.hasta ? formatoFecha(estado.periodo.hasta) : 'hoy'}`, 40, 73);
+        doc.text(`Generado: ${new Date().toLocaleString('es-MX')}`, 40, 88);
 
         doc.autoTable({
-            startY: 88,
+            startY: 103,
             theme: 'plain',
             styles: { fontSize: 9, cellPadding: 2 },
             body: [
@@ -193,20 +194,24 @@
                 ['Ingresos', formatMoney(r.ingresos)],
                 ['Egresos', formatMoney(r.egresos)],
                 ['Saldo final', formatMoney(r.saldoFinal)],
+                ['Movimientos', String(r.numero)],
             ],
             columnStyles: { 0: { cellWidth: 90 }, 1: { halign: 'right', cellWidth: 90, fontStyle: 'bold' } },
         });
 
         doc.autoTable({
             startY: doc.lastAutoTable.finalY + 14,
-            head: [['Fecha', 'Concepto', 'Referencia', 'Origen', 'Cargo', 'Abono', 'Saldo']],
+            // ESTAS COLUMNAS SON LAS MISMAS QUE LAS DEL EXCEL, a proposito:
+            // el Excel lo arma el servidor (exportarExcel en routes/banco.js)
+            // y este PDF la pantalla, asi que es facil que se separen. Si se
+            // agrega o quita una columna aqui, hay que hacerlo alla tambien.
+            head: [['Fecha', 'Concepto', 'Cuenta destino', 'Referencia', 'Lote', 'Origen', 'Cargo', 'Abono', 'Saldo']],
             body: estado.data.map(m => [
                 formatoFecha(m.FECHA),
                 m.CONCEPTO,
-                // El lote va pegado a la referencia en vez de en su
-                // propia columna: el PDF ya va apretado a lo ancho y lo
-                // que importa es poder agrupar, no tabularlo.
-                [m.REFERENCIA, m.FOLIO_LOTE].filter(Boolean).join(String.fromCharCode(10)),
+                m.CUENTA_DESTINO || '',
+                m.REFERENCIA || '',
+                m.FOLIO_LOTE || '',
                 m.ORIGEN_TEXTO,
                 m.CARGO ? formatMoney(m.CARGO) : '',
                 m.ABONO ? formatMoney(m.ABONO) : '',
@@ -214,13 +219,19 @@
             ]),
             styles: { fontSize: 8, cellPadding: 3, overflow: 'linebreak' },
             headStyles: { fillColor: [224, 163, 46], textColor: 255 },
+            // Carta horizontal son 792pt menos 40 de margen por lado: 712
+            // utiles. Los anchos suman exactamente eso para que ninguna
+            // columna se salga ni se encime.
             columnStyles: {
-                0: { cellWidth: 55 },
-                2: { cellWidth: 75 },
-                3: { cellWidth: 95 },
-                4: { halign: 'right', cellWidth: 65 },
-                5: { halign: 'right', cellWidth: 65 },
-                6: { halign: 'right', cellWidth: 75, fontStyle: 'bold' },
+                0: { cellWidth: 50 },
+                1: { cellWidth: 140 },
+                2: { cellWidth: 95 },
+                3: { cellWidth: 82 },
+                4: { cellWidth: 62 },
+                5: { cellWidth: 83 },
+                6: { halign: 'right', cellWidth: 62 },
+                7: { halign: 'right', cellWidth: 62 },
+                8: { halign: 'right', cellWidth: 76, fontStyle: 'bold' },
             },
             didDrawPage: (datos) => {
                 doc.setFontSize(8);

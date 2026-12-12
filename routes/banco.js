@@ -1255,31 +1255,44 @@ async function exportarExcel(res, cuenta, periodo, movimientos, resumen) {
   hoja.addRow([`Periodo: ${periodo.desde || 'desde el inicio'} al ${periodo.hasta || 'hoy'}`]);
   hoja.addRow([]);
 
+  hoja.addRow([`Generado: ${new Date().toLocaleString('es-MX')}`]);
+  hoja.addRow([]);
+
   hoja.addRow(['Saldo inicial', resumen.saldoInicial]);
   hoja.addRow(['Ingresos', resumen.ingresos]);
   hoja.addRow(['Egresos', resumen.egresos]);
   const filaFinal = hoja.addRow(['Saldo final', resumen.saldoFinal]);
   filaFinal.font = { bold: true };
+  hoja.addRow(['Movimientos', resumen.numero]);
   hoja.addRow([]);
 
   // El lote va en su columna: es lo que permite cuadrar varios renglones
   // de aquí contra la única línea que muestra el banco por una
   // dispersión.
-  const encabezado = hoja.addRow(['Fecha', 'Concepto', 'Referencia', 'Lote', 'Origen', 'Cargo', 'Abono', 'Saldo']);
+  //
+  // ESTAS COLUMNAS SON LAS MISMAS QUE LAS DEL PDF, a propósito: este
+  // Excel lo arma el servidor y el PDF lo arma la pantalla
+  // (exportarPdf en public/bancoestadocuenta.html), así que es fácil
+  // que se separen. Si se agrega o quita una columna aquí, hay que
+  // hacerlo allá también.
+  const encabezado = hoja.addRow([
+    'Fecha', 'Concepto', 'Cuenta destino', 'Referencia', 'Lote', 'Origen', 'Cargo', 'Abono', 'Saldo',
+  ]);
   encabezado.font = { bold: true };
 
   movimientos.forEach(m => {
     hoja.addRow([
-      m.FECHA, m.CONCEPTO, m.REFERENCIA || '', m.FOLIO_LOTE || '',
+      m.FECHA, m.CONCEPTO, m.CUENTA_DESTINO || '', m.REFERENCIA || '', m.FOLIO_LOTE || '',
       m.ORIGEN_TEXTO, m.CARGO, m.ABONO, m.SALDO,
     ]);
   });
 
   hoja.columns = [
-    { width: 12 }, { width: 50 }, { width: 20 }, { width: 14 }, { width: 24 },
-    { width: 14 }, { width: 14 }, { width: 16 },
+    { width: 12 }, { width: 50 }, { width: 28 }, { width: 20 }, { width: 14 },
+    { width: 24 }, { width: 14 }, { width: 14 }, { width: 16 },
   ];
-  ['F', 'G', 'H'].forEach(col => {
+  // Las de dinero se recorrieron a G, H e I al entrar "Cuenta destino".
+  ['G', 'H', 'I'].forEach(col => {
     hoja.getColumn(col).numFmt = '$#,##0.00';
   });
   hoja.getColumn('B').numFmt = '@';
