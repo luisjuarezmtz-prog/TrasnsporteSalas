@@ -153,6 +153,14 @@ const MAPA = [
   ['GET', '/vacaciones-catalogo-dias', ['grupo-empleados']],
   ['PUT', '/vacaciones-catalogo-dias', ['grupo-empleados']],
 
+  // --- Cierre de ano  (cierreAnio.js) ---
+  // Modulo propio: no se hereda de Nomina ni de Personal Externo porque
+  // un cierre mueve el dinero de ambos y no es una consulta cualquiera.
+  ['GET', '/cierre-anio/estado', ['grupo-cierre']],
+  ['GET', '/cierre-anio/previo', ['grupo-cierre']],
+  ['GET', '/cierre-anio/:id/detalle', ['grupo-cierre']],
+  ['POST', '/cierre-anio', ['grupo-cierre']],
+
   // --- Mantenimientos  (mantenimientos.js) ---
   ['GET', '/mantenimientos', ['grupo-cajas']],
   ['POST', '/mantenimientos', ['grupo-cajas']],

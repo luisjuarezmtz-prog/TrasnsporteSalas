@@ -91,6 +91,7 @@ app.use('/api', require('./routes/tarimas'));
 app.use('/api', require('./routes/nomina'));
 app.use('/api', require('./routes/prestamos'));
 app.use('/api', require('./routes/cajaAhorro'));
+app.use('/api', require('./routes/cierreAnio'));
 app.use('/api', require('./routes/cxc'));
 app.use('/api', require('./routes/proveedores'));
 app.use('/api', require('./routes/catalogosAdmin'));

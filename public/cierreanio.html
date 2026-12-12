@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <script src="js/sesion.js"></script>
+    <script src="js/theme.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cierre de Año - Transportes Salas</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="js/ui-alert.js"></script>
+</head>
+<body>
+
+    <div class="brand">
+        <h1>Cierre de Año</h1>
+        <a href="dashboard.html" class="link-plain tag">← Volver a menú</a>
+    </div>
+
+    <div class="panel">
+        <div class="grid grid-3" style="align-items:end;">
+            <div class="field">
+                <label for="selAnio">Año a cerrar</label>
+                <input type="number" id="selAnio" min="2000" max="2100" onchange="cargarPrevio()">
+            </div>
+            <div class="field">
+                <label for="selAmbito">Personal</label>
+                <select id="selAmbito" onchange="cargarPrevio()">
+                    <option value="EMPLEADOS">Empleados</option>
+                    <option value="EXTERNOS">Personal externo</option>
+                </select>
+            </div>
+            <div class="actions" style="justify-content:flex-start;">
+                <button type="button" class="ghost" onclick="cargarPrevio()">↻ Recalcular</button>
+                <button type="button" class="primary" id="btnCerrar" onclick="ejecutarCierre()" disabled>🔒 Cerrar el año</button>
+            </div>
+        </div>
+
+        <p class="hint" style="margin:12px 0 0;">
+            La caja de ahorro de cada persona paga lo que deba de préstamos. Si no alcanza,
+            usted decide renglón por renglón qué pasa con lo que queda debiendo; si sobra,
+            decide si se le entrega o si arranca su caja del año siguiente.
+            <strong>Nada se guarda hasta que presione “Cerrar el año”.</strong>
+        </p>
+
+        <div id="avisoCerrado" style="display:none;margin-top:12px;padding:10px 12px;border-radius:6px;
+             background:rgba(255,193,7,.12);border:1px solid var(--amber);color:var(--amber);"></div>
+    </div>
+
+    <div class="panel" style="margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <h2 style="margin:0;" id="tituloTabla">Resumen</h2>
+            <div id="totales" class="hint" style="font-family:var(--mono);"></div>
+        </div>
+
+        <table class="table" style="margin-top:12px;">
+            <thead>
+                <tr>
+                    <th>Persona</th>
+                    <th class="text-center">Caja</th>
+                    <th class="text-center">Debe</th>
+                    <th class="text-center">Se le aplica</th>
+                    <th class="text-center">Queda debiendo</th>
+                    <th class="text-center">Le sobra</th>
+                    <th>Qué hacer</th>
+                </tr>
+            </thead>
+            <tbody id="cuerpo">
+                <tr><td colspan="7" class="text-center hint">Elija un año.</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="panel" style="margin-top:16px;">
+        <h2 style="margin:0 0 12px;">Cierres anteriores</h2>
+        <table class="table">
+            <thead>
+                <tr>
+                    <th class="text-center">Año</th>
+                    <th>Personal</th>
+                    <th class="text-center">Personas</th>
+                    <th class="text-center">Caja</th>
+                    <th class="text-center">Deuda</th>
+                    <th class="text-center">Aplicado</th>
+                    <th class="text-center">Arrastrado</th>
+                    <th class="text-center">Entregado</th>
+                    <th>Lo hizo</th>
+                    <th class="text-center">Fecha</th>
+                </tr>
+            </thead>
+            <tbody id="cuerpoHistorial">
+                <tr><td colspan="10" class="text-center hint">Cargando...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+<script>
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+    const dinero = n => '$' + (Number(n) || 0).toLocaleString('es-MX');
+
+    let previo = [];
+    let cerrado = false;
+
+    document.getElementById('selAnio').value = new Date().getFullYear();
+
+    async function cargarPrevio() {
+        const anio = document.getElementById('selAnio').value;
+        const ambito = document.getElementById('selAmbito').value;
+        const cuerpo = document.getElementById('cuerpo');
+        const boton = document.getElementById('btnCerrar');
+        cuerpo.innerHTML = '<tr><td colspan="7" class="text-center hint">Calculando...</td></tr>';
+        boton.disabled = true;
+
+        try {
+            const res = await fetch('/api/cierre-anio/previo?anio=' + encodeURIComponent(anio) +
+                                    '&ambito=' + encodeURIComponent(ambito));
+            const j = await res.json();
+            if (!j.success) throw new Error(j.message);
+
+            previo = j.data || [];
+            cerrado = j.cerrado;
+
+            const aviso = document.getElementById('avisoCerrado');
+            if (cerrado) {
+                const f = new Date(j.cierre.FECHA_CIERRE).toLocaleString('es-MX');
+                aviso.style.display = 'block';
+                aviso.innerHTML = '🔒 El año ' + escapeHtml(anio) + ' ya se cerró para este personal el ' +
+                    escapeHtml(f) + ', por ' + escapeHtml(j.cierre.USUARIO || '?') +
+                    '. Lo de abajo es la situación de hoy, solo para consultar: no se puede volver a cerrar.';
+            } else {
+                aviso.style.display = 'none';
+            }
+
+            document.getElementById('tituloTabla').innerText =
+                (ambito === 'EMPLEADOS' ? 'Empleados' : 'Personal externo') + ' — año ' + anio;
+
+            const t = j.totales;
+            document.getElementById('totales').innerHTML =
+                t.personas + ' personas &nbsp;·&nbsp; caja ' + dinero(t.caja) +
+                ' &nbsp;·&nbsp; deuda ' + dinero(t.deuda) +
+                ' &nbsp;·&nbsp; se aplica ' + dinero(t.aplicado) +
+                ' &nbsp;·&nbsp; queda debiendo ' + dinero(t.faltante) +
+                ' &nbsp;·&nbsp; sobra ' + dinero(t.sobrante);
+
+            pintar();
+            // Sin una sola caja de ese ano no hay nada que cerrar, aunque
+            // haya prestamos vivos: los prestamos no tienen ano.
+            boton.disabled = cerrado || previo.length === 0 || !j.hay_cajas;
+            if (!cerrado && !j.hay_cajas && previo.length) {
+                const aviso2 = document.getElementById('avisoCerrado');
+                aviso2.style.display = 'block';
+                aviso2.innerHTML = 'No hay ninguna caja de ahorro registrada en ' + escapeHtml(anio) +
+                    '. Abajo se ven los prestamos vivos, pero sin caja de ese ano no hay nada que cerrar.';
+            }
+        } catch (e) {
+            cuerpo.innerHTML = '<tr><td colspan="7" class="text-center" style="color:var(--bad);">' +
+                escapeHtml(e.message || 'No se pudo calcular el previo.') + '</td></tr>';
+            document.getElementById('totales').innerHTML = '';
+        }
+    }
+
+    function pintar() {
+        const cuerpo = document.getElementById('cuerpo');
+        if (!previo.length) {
+            cuerpo.innerHTML = '<tr><td colspan="7" class="text-center hint">' +
+                'No hay cajas de ahorro de ese año ni préstamos activos que cerrar.</td></tr>';
+            return;
+        }
+
+        cuerpo.innerHTML = previo.map(p => {
+            let decision = '<span class="hint">La caja cubre su deuda exacta.</span>';
+
+            if (p.FALTANTE > 0) {
+                decision = `<select class="dec-deuda" data-id="${p.ID_PERSONA}">
+                        <option value="ARRASTRAR">Pasa al año nuevo como préstamo</option>
+                        <option value="DEJAR">Dejar abierto el préstamo actual</option>
+                    </select>`;
+            } else if (p.SOBRANTE > 0) {
+                decision = `<select class="dec-sobrante" data-id="${p.ID_PERSONA}">
+                        <option value="NUEVA_CAJA">Arranca su caja del año nuevo</option>
+                        <option value="ENTREGAR">Se le entrega el dinero</option>
+                    </select>`;
+            } else if (p.DEUDA === 0 && p.CAJA === 0) {
+                decision = '<span class="hint">Sin caja ni deuda.</span>';
+            }
+
+            return `<tr>
+                <td>${escapeHtml(p.NOMBRE)}${p.FOLIOS.length ? '<br><small class="hint" style="font-family:var(--mono);">' + escapeHtml(p.FOLIOS.join(', ')) + '</small>' : ''}</td>
+                <td class="text-center">${dinero(p.CAJA)}</td>
+                <td class="text-center">${dinero(p.DEUDA)}</td>
+                <td class="text-center" style="color:var(--ok);font-weight:600;">${dinero(p.APLICADO)}</td>
+                <td class="text-center"${p.FALTANTE > 0 ? ' style="color:var(--bad);font-weight:700;"' : ''}>${dinero(p.FALTANTE)}</td>
+                <td class="text-center"${p.SOBRANTE > 0 ? ' style="color:var(--ok);font-weight:700;"' : ''}>${dinero(p.SOBRANTE)}</td>
+                <td>${decision}${p.YA_TIENE_CAJA_SIGUIENTE ? '<br><small class="hint">Ya tiene caja del año siguiente: no se le crea otra.</small>' : ''}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    function juntarDecisiones() {
+        const mapa = new Map();
+        const tomar = id => {
+            if (!mapa.has(id)) mapa.set(id, { id_persona: id, accion_deuda: 'ARRASTRAR', accion_sobrante: 'NUEVA_CAJA' });
+            return mapa.get(id);
+        };
+        document.querySelectorAll('.dec-deuda').forEach(s => { tomar(Number(s.dataset.id)).accion_deuda = s.value; });
+        document.querySelectorAll('.dec-sobrante').forEach(s => { tomar(Number(s.dataset.id)).accion_sobrante = s.value; });
+        return [...mapa.values()];
+    }
+
+    async function ejecutarCierre() {
+        const anio = Number(document.getElementById('selAnio').value);
+        const ambito = document.getElementById('selAmbito').value;
+        const quien = ambito === 'EMPLEADOS' ? 'empleados' : 'personal externo';
+
+        const conFaltante = previo.filter(p => p.FALTANTE > 0).length;
+        const conSobrante = previo.filter(p => p.SOBRANTE > 0).length;
+
+        let aviso = 'Va a cerrar ' + anio + ' para ' + quien + ': ' + previo.length + ' personas.';
+        if (conFaltante) aviso += ' ' + conFaltante + ' no alcanzan a cubrir su préstamo.';
+        if (conSobrante) aviso += ' ' + conSobrante + ' tienen sobrante.';
+        aviso += ' Esto registra abonos y crea préstamos y cajas del año siguiente. No se puede deshacer desde el sistema.';
+
+        const ok = await showConfirm(aviso, {
+            type: 'danger', title: 'Cerrar el año ' + anio, confirmText: 'Sí, cerrar el año'
+        });
+        if (!ok) return;
+
+        const boton = document.getElementById('btnCerrar');
+        boton.disabled = true;
+        try {
+            const res = await fetch('/api/cierre-anio', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ anio, ambito, decisiones: juntarDecisiones() })
+            });
+            const j = await res.json();
+            showAlert(j.message, j.success ? 'success' : 'danger');
+            cargarPrevio();
+            cargarHistorial();
+        } catch (e) {
+            showAlert('Error de conexión con el servidor.', 'danger');
+            boton.disabled = false;
+        }
+    }
+
+    async function cargarHistorial() {
+        const cuerpo = document.getElementById('cuerpoHistorial');
+        try {
+            const j = await (await fetch('/api/cierre-anio/estado')).json();
+            const filas = j.data || [];
+            if (!filas.length) {
+                cuerpo.innerHTML = '<tr><td colspan="10" class="text-center hint">Todavía no se ha cerrado ningún año.</td></tr>';
+                return;
+            }
+            cuerpo.innerHTML = filas.map(f => `<tr>
+                <td class="text-center" style="font-weight:700;">${escapeHtml(f.ANIO)}</td>
+                <td>${f.AMBITO === 'EMPLEADOS' ? 'Empleados' : 'Personal externo'}</td>
+                <td class="text-center">${escapeHtml(f.TOTAL_PERSONAS)}</td>
+                <td class="text-center">${dinero(f.TOTAL_CAJA)}</td>
+                <td class="text-center">${dinero(f.TOTAL_DEUDA)}</td>
+                <td class="text-center" style="color:var(--ok);">${dinero(f.TOTAL_APLICADO)}</td>
+                <td class="text-center">${dinero(f.TOTAL_ARRASTRADO)}</td>
+                <td class="text-center">${dinero(f.TOTAL_ENTREGADO)}</td>
+                <td class="hint">${escapeHtml(f.USUARIO || '')}</td>
+                <td class="text-center hint">${new Date(f.FECHA_CIERRE).toLocaleDateString('es-MX')}</td>
+            </tr>`).join('');
+        } catch (e) {
+            cuerpo.innerHTML = '<tr><td colspan="10" class="text-center" style="color:var(--bad);">Error al cargar.</td></tr>';
+        }
+    }
+
+    cargarPrevio();
+    cargarHistorial();
+</script>
+</body>
+</html>
