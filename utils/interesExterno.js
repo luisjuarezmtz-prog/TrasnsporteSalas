@@ -21,7 +21,10 @@
 'use strict';
 
 const PERIODICIDADES_VALIDAS = ['SEMANAL', 'MENSUAL'];
-const TASAS_VALIDAS = [3, 10];
+// El 0 es "sin interés": el saldo solo baja con los abonos y no crece
+// nunca. Es una tasa de verdad, no un caso aparte, para que no haya dos
+// caminos distintos en el cálculo del saldo.
+const TASAS_VALIDAS = [0, 3, 10];
 
 function normalizaPeriodicidad(valor) {
   const periodicidad = String(valor || '').trim().toUpperCase();
@@ -30,7 +33,16 @@ function normalizaPeriodicidad(valor) {
 
 function normalizaTasa(valor) {
   const tasa = parseFloat(valor);
+  // Ojo con el 0: es una tasa valida, no un "no vino nada". Por eso se
+  // compara contra la lista y no con un || que lo tiraría al 3.
   return TASAS_VALIDAS.includes(tasa) ? tasa : 3;
+}
+
+// Para las pantallas: "3% semanal", "10% mensual" o "Sin interés".
+function etiquetaCondiciones(tasa, periodicidad) {
+  const t = normalizaTasa(tasa);
+  if (!t) return 'Sin interés';
+  return t + '% ' + (normalizaPeriodicidad(periodicidad) === 'MENSUAL' ? 'mensual' : 'semanal');
 }
 
 // Periodos COMPLETOS transcurridos entre dos fechas. Los meses se cuentan
@@ -54,6 +66,10 @@ function periodosTranscurridos(desde, hasta, periodicidad) {
 // Interés devengado y todavía no capitalizado, a la fecha indicada.
 // Devuelve también los periodos para poder explicarlo en pantalla.
 function interesDevengado(saldoBase, periodicidad, tasa, fechaUltimoMovimiento, hasta = new Date()) {
+  // Sin interés no hay periodos que cobrar. Se regresan en cero para que
+  // las pantallas no acaben diciendo "0% x 7 semanas", que no significa
+  // nada y solo estorba.
+  if (!tasa) return { periodos: 0, interes: 0 };
   const periodos = periodosTranscurridos(fechaUltimoMovimiento, hasta, periodicidad);
   if (saldoBase <= 0 || periodos <= 0) return { periodos: 0, interes: 0 };
   return { periodos, interes: Math.round(saldoBase * (tasa / 100) * periodos) };
@@ -86,4 +102,5 @@ module.exports = {
   periodosTranscurridos,
   interesDevengado,
   conInteresAlDia,
+  etiquetaCondiciones,
 };

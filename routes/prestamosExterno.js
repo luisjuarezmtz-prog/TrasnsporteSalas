@@ -52,7 +52,7 @@ router.post('/prestamos-externos', async (req, res) => {
     return res.status(400).json({ error: 'La periodicidad del interes debe ser SEMANAL o MENSUAL.' });
   }
   if (!TASAS_VALIDAS.includes(parseFloat(tasa_interes))) {
-    return res.status(400).json({ error: 'La tasa de interes debe ser 3% o 10%.' });
+    return res.status(400).json({ error: 'La tasa de interes debe ser 0% (sin interes), 3% o 10%.' });
   }
 
   const periodicidadNueva = normalizaPeriodicidad(periodicidad);

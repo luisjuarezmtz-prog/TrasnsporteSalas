@@ -10,7 +10,7 @@ const express = require('express');
 const router = express.Router();
 const ExcelJS = require('exceljs');
 const { dbPromesa } = require('../config/db');
-const { conInteresAlDia } = require('../utils/interesExterno');
+const { conInteresAlDia, etiquetaCondiciones } = require('../utils/interesExterno');
 
 async function responderReporte(res, formato, nombreHoja, encabezados, filas) {
   if (formato !== 'excel') {
@@ -161,7 +161,7 @@ router.get('/reportes/prestamos-externos', async (req, res) => {
 
       return {
         ...conInteres,
-        CONDICIONES: `${conInteres.TASA_INTERES}% ${conInteres.PERIODICIDAD === 'MENSUAL' ? 'mensual' : 'semanal'}`,
+        CONDICIONES: etiquetaCondiciones(conInteres.TASA_INTERES, conInteres.PERIODICIDAD),
         INTERES: (parseFloat(fila.INTERES_CAPITALIZADO) || 0) + conInteres.INTERES_PENDIENTE,
       };
     });

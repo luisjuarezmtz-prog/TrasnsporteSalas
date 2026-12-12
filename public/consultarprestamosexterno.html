@@ -208,7 +208,9 @@
                         <tr>
                             <td style="font-family:var(--mono);font-weight:700;">${escapeHtml(p.FOLIO || 'N/A')}</td>
                             <td style="text-transform:uppercase;">${escapeHtml(p.EXTERNO || 'SIN REGISTRO ASIGNADO')}</td>
-                            <td><span class="badge badge-info">${escapeHtml(p.TASA_INTERES)}% ${etiquetaPeriodo(p.PERIODICIDAD)}</span></td>
+                            <td>${Number(p.TASA_INTERES)
+                                ? `<span class="badge badge-info">${escapeHtml(p.TASA_INTERES)}% ${etiquetaPeriodo(p.PERIODICIDAD)}</span>`
+                                : '<span class="badge badge-muted">Sin interés</span>'}</td>
                             <td class="text-right">${formatMoney(mPrestamo)}</td>
                             <td class="text-right" style="color:var(--ok);">${formatMoney(mAbonado)}</td>
                             <td class="text-right"><span class="badge ${claseRestante}">${formatMoney(mRestante)}</span>${detalleInteres}</td>
@@ -352,9 +354,11 @@
 
             document.getElementById('abono-externo').innerText = externo;
             document.getElementById('abono-saldo-restante').innerText = formatMoney(saldoBase);
-            document.getElementById('abono-interes-label').innerText = periodos > 0
-                ? `Interés devengado (${p.TASA_INTERES}% × ${etiquetaPeriodos(p.PERIODICIDAD, periodos)})`
-                : `Interés devengado (aún no cumple 1 ${p.PERIODICIDAD === 'MENSUAL' ? 'mes' : 'semana'})`;
+            document.getElementById('abono-interes-label').innerText = !Number(p.TASA_INTERES)
+                ? 'Interés devengado (este préstamo no genera interés)'
+                : (periodos > 0
+                    ? `Interés devengado (${p.TASA_INTERES}% × ${etiquetaPeriodos(p.PERIODICIDAD, periodos)})`
+                    : `Interés devengado (aún no cumple 1 ${p.PERIODICIDAD === 'MENSUAL' ? 'mes' : 'semana'})`);
             document.getElementById('abono-interes').innerText = formatMoney(interes);
             document.getElementById('abono-saldo-con-interes').innerText = formatMoney(saldoBase + interes);
             document.getElementById('abono-monto').value = '';

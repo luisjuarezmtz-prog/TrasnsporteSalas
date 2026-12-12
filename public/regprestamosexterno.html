@@ -53,6 +53,7 @@
                 <select id="tasa_interes" name="tasa_interes" required>
                     <option value="3" selected>3%</option>
                     <option value="10">10%</option>
+                    <option value="0">Sin interés</option>
                 </select>
             </div>
         </div>
@@ -112,6 +113,14 @@
             const cada = esMensual ? 'mes' : 'semana';
             const transcurrido = esMensual ? 'mes transcurrido' : 'semana transcurrida';
 
+            if (!tasa) {
+                // Sin interés la periodicidad no mueve el saldo. Se deja
+                // elegible porque sigue describiendo cada cuándo se cobra,
+                // pero se dice claro que no lo hace crecer.
+                resumenInteres.textContent =
+                    'Este préstamo no genera interés: el saldo solo baja con los abonos y nunca crece.';
+                return;
+            }
             resumenInteres.textContent = monto > 0
                 ? `El saldo aumentará ${tasa}% cada ${cada}: ${formatMoney(Math.round(monto * tasa / 100))} sobre el saldo vigente por cada ${transcurrido}.`
                 : `El saldo aumentará ${tasa}% cada ${cada} mientras quede saldo pendiente.`;
@@ -143,8 +152,10 @@
             .then(res => res.json())
             .then(res => {
                 if (res.success) {
-                    const condiciones = "Interés " + res.tasa_interes + "% " +
-                        (res.periodicidad === 'MENSUAL' ? 'mensual' : 'semanal') + ".";
+                    const condiciones = Number(res.tasa_interes)
+                        ? "Interés " + res.tasa_interes + "% " +
+                          (res.periodicidad === 'MENSUAL' ? 'mensual' : 'semanal') + "."
+                        : "Sin interés.";
 
                     const mensaje = res.unificado
                         ? "Ya tenía saldo pendiente, así que se unificó con el préstamo " + (res.folios_anteriores || []).join(', ') + ".\n" +
