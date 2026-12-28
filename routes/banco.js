@@ -961,13 +961,20 @@ router.get('/banco/por-cobrar', async (req, res) => {
 
     // Una factura que en CXC ya está marcada como pagada pero no tiene su
     // movimiento en el banco se cobró antes de que existiera este módulo.
-    // Se sigue listando para poder registrar el depósito, pero se marca y
-    // no se cuenta en el total por cobrar: ese total solo debe traer lo
-    // que de verdad está pendiente.
+    // NO se lista: para tesorería ya está cobrada y lo único que le falta
+    // es un apunte contable que puede no llegar nunca, así que dejarla a la
+    // vista sólo ensucia la pantalla con trabajo que nadie va a hacer.
+    //
+    // Pero no se esconde para siempre: `incluirPagadas` las trae de vuelta.
+    // Si alguien marca una factura como pagada desde CXC y después quiere
+    // registrar el depósito, tiene que poder encontrarla; sin esa salida,
+    // el único camino sería regresarle el estatus a mano en la base.
+    const incluirPagadas = ['1', 'true', 'si', 'sí']
+      .includes(String(req.query.incluirPagadas || '').trim().toLowerCase());
     const desde = String(req.query.desde || '').trim();
     const hasta = String(req.query.hasta || '').trim();
 
-    const data = filas.map(f => ({
+    const todas = filas.map(f => ({
       ...f,
       FECHA_PAGO_GENERAL: aISO(f.FECHA_PAGO_GENERAL),
       FECHA_INICIO_MOVIMIENTOS: aISO(f.FECHA_INICIO_MOVIMIENTOS),
@@ -979,12 +986,17 @@ router.get('/banco/por-cobrar', async (req, res) => {
       return true;
     });
 
-    const pendientes = data.filter(f => !f.YA_MARCADA_PAGADA);
+    const pendientes = todas.filter(f => !f.YA_MARCADA_PAGADA);
+    const data = incluirPagadas ? todas : pendientes;
 
+    // `sinRegistrar` se cuenta sobre todas, no sobre las que se devuelven:
+    // es justo el aviso de cuántas quedaron fuera de la vista, y si se
+    // contara sobre `data` valdría cero siempre que estén ocultas, que es
+    // cuando más falta hace decirlo.
     const totales = {
       numero: pendientes.length,
       monto: aPesos(pendientes.reduce((a, f) => a + aCentavos(f.TOTAL_FACTURA), 0)),
-      sinRegistrar: data.length - pendientes.length,
+      sinRegistrar: todas.length - pendientes.length,
     };
 
     if (String(req.query.formato).toLowerCase() === 'excel') {

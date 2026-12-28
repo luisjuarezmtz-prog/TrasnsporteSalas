@@ -99,7 +99,7 @@
 </div>
 
 <div class="panel" id="vistaCobrar" hidden>
-    <div class="grid" style="grid-template-columns:1fr 1fr auto auto auto;gap:12px;align-items:end;margin-bottom:18px;">
+    <div class="grid" style="grid-template-columns:1fr 1fr auto auto auto auto;gap:12px;align-items:end;margin-bottom:18px;">
         <div class="field">
             <label>Fecha de pago desde</label>
             <input type="date" id="filtroDesdeCobrar" onchange="cargarCobrar()">
@@ -108,6 +108,11 @@
             <label>Fecha de pago hasta</label>
             <input type="date" id="filtroHastaCobrar" onchange="cargarCobrar()">
         </div>
+        <label class="hint" style="display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;"
+               title="Facturas que en CXC ya están marcadas como cobradas y a las que solo les falta el depósito en el banco.">
+            <input type="checkbox" id="filtroVerCobradas" onchange="cargarCobrar()">
+            Ver las ya cobradas
+        </label>
         <button class="ghost" onclick="limpiarFiltrosCobrar()">✕ Limpiar</button>
         <button class="primary" onclick="cargarCobrar()">🔄 Actualizar</button>
         <button class="ghost" onclick="exportarCobrar()">📊 Excel</button>
@@ -295,6 +300,7 @@
         if (desde) params.set('desde', desde);
         const hasta = document.getElementById('filtroHastaCobrar').value;
         if (hasta) params.set('hasta', hasta);
+        if (document.getElementById('filtroVerCobradas').checked) params.set('incluirPagadas', '1');
         return params;
     }
 
@@ -305,6 +311,7 @@
 
     function limpiarFiltrosCobrar() {
         ['filtroDesdeCobrar', 'filtroHastaCobrar'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('filtroVerCobradas').checked = false;
         cargarCobrar();
     }
 
@@ -548,14 +555,21 @@
             porCobrar = json.data;
             document.getElementById('kpiCobrar').textContent = formatMoney(json.totales.monto);
             // El KPI solo cuenta lo que sigue pendiente en CXC. Las que ya
-            // se marcaron pagadas allá pero no tienen su deposito en el
-            // banco se siguen listando, con su aviso, para poder
-            // registrarlo; sumarlas al total por cobrar seria mentir.
+            // se marcaron cobradas alla no se listan ni se suman: sumarlas
+            // al total por cobrar seria mentir. Pero se dice cuantas son,
+            // para que nadie piense que se perdieron.
+            const verCobradas = document.getElementById('filtroVerCobradas').checked;
             document.getElementById('kpiCobrarNum').textContent = `${json.totales.numero} factura(s)` +
-                (json.totales.sinRegistrar ? ` · ${json.totales.sinRegistrar} ya pagada(s) sin depósito registrado` : '');
+                (json.totales.sinRegistrar
+                    ? ` · ${json.totales.sinRegistrar} ya cobrada(s)` + (verCobradas ? ' en la lista' : ', ocultas')
+                    : '');
 
             if (porCobrar.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">No hay facturas pendientes de registrar su cobro.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center hint">' +
+                    (json.totales.sinRegistrar && !verCobradas
+                        ? 'No hay facturas pendientes de cobro. Marca «Ver las ya cobradas» si necesitas registrarles el depósito.'
+                        : 'No hay facturas pendientes de registrar su cobro.') +
+                    '</td></tr>';
                 return;
             }
 
@@ -567,7 +581,7 @@
                     <td>${formatoFecha(f.FECHA_INICIO_MOVIMIENTOS)} — ${formatoFecha(f.FECHA_FIN_MOVIMIENTOS)}</td>
                     <td>${formatoFecha(f.FECHA_PAGO_GENERAL)}</td>
                     <td>${f.YA_MARCADA_PAGADA
-                        ? '<span class="badge badge-warn" title="Se cobró fuera del sistema: solo falta registrar el depósito en el banco.">Pagada sin depósito</span>'
+                        ? '<span class="badge badge-warn" title="Se cobró fuera del sistema: solo falta registrar el depósito en el banco.">Cobrada sin depósito</span>'
                         : '<span class="badge badge-info">Pendiente</span>'}</td>
                     <td class="text-right" style="font-weight:700;">${formatMoney(f.TOTAL_FACTURA)}</td>
                     <td class="text-center">
