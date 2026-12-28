@@ -26,11 +26,27 @@ router.get('/caja-ahorro/anios', async (req, res) => {
     const anios = rows.map(r => ({
       anio: Number(r.anio), cuantas: Number(r.cuantas), cerrado: !!Number(r.cerrado)
     }));
-    // El abierto más antiguo: si 2026 ya se cerró y 2027 está abierto,
-    // se trabaja sobre 2027. Si todos están cerrados, el más reciente.
+
+    // El año sobre el que se trabaja es el abierto más antiguo: si 2026
+    // ya se cerró y 2027 está abierto, se trabaja sobre 2027.
     const abiertos = anios.filter(a => !a.cerrado).map(a => a.anio);
-    const porOmision = abiertos.length ? Math.min(...abiertos)
-      : (anios.length ? anios[0].anio : new Date().getFullYear());
+    let porOmision;
+
+    if (abiertos.length) {
+      porOmision = Math.min(...abiertos);
+    } else if (anios.length) {
+      // Todos cerrados. El año de trabajo es el siguiente al último
+      // cerrado, y se agrega al selector aunque todavía no tenga a
+      // nadie: es justo donde hay que dar de alta. Sin esto la pantalla
+      // abriría en un año cerrado y el alta propondría ese mismo año,
+      // que es el peor lugar donde registrar a alguien.
+      porOmision = Math.max(...anios.map(a => a.anio)) + 1;
+      anios.unshift({ anio: porOmision, cuantas: 0, cerrado: false });
+    } else {
+      porOmision = new Date().getFullYear();
+      anios.push({ anio: porOmision, cuantas: 0, cerrado: false });
+    }
+
     res.json({ anios, porOmision });
   } catch (err) {
     console.error('Error al obtener los años de caja de ahorro:', err);

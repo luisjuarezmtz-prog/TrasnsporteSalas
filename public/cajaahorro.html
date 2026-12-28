@@ -89,7 +89,8 @@
             }[ch]));
         }
 
-        document.getElementById('fechaInicio').value = new Date().getFullYear();
+        // El año lo fija prepararFiltroAnio: el año en curso puede estar
+        // cerrado, y dar de alta ahi no le sirve a nadie.
         // Tus variables globales existentes
         let listaEmpleados = [];
         let listaEstatus = [];
@@ -135,6 +136,16 @@
         // siendo 2026, así que adivinarlo mostraba cajas ya liquidadas
         // bajo un título que dice "activa".
         let aniosCargados = false;
+        // El año sobre el que se da de alta. Lo dice el servidor: es el
+        // abierto mas antiguo, o el siguiente al ultimo cerrado. No es
+        // el año en curso, que puede estar cerrado ya.
+        let anioTrabajo = new Date().getFullYear();
+
+        // Deja el campo del alta en el año de trabajo.
+        function anioDeTrabajo() {
+            document.getElementById('fechaInicio').value = anioTrabajo;
+        }
+
         async function prepararFiltroAnio() {
             if (aniosCargados) return;
             const select = document.getElementById('filtroAnio');
@@ -153,6 +164,8 @@
                 const todos = document.createElement('option');
                 todos.value = 'todos'; todos.textContent = 'Todos los años';
                 select.appendChild(todos);
+                anioTrabajo = json.porOmision;
+                anioDeTrabajo();
                 aniosCargados = true;
             } catch (e) {
                 // Sin la lista, se cae al año en curso: vale más mostrar
@@ -239,7 +252,7 @@
             document.getElementById('btnCancelar').style.display = 'none';
             document.getElementById('formCajaAhorro').reset();
             document.getElementById('cajaId').value = "";
-            document.getElementById('fechaInicio').value = new Date().getFullYear();
+            anioDeTrabajo();
         }
 
         async function procesarFormulario(event) {

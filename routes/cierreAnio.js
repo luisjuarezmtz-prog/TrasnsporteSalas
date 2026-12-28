@@ -1,5 +1,10 @@
 // routes/cierreAnio.js — Cierre de año: la caja de ahorro paga los
-// préstamos y el año nuevo arranca con caja y préstamos limpios.
+// préstamos y el año nuevo arranca limpio.
+//
+// Del lado de EMPLEADOS "limpio" quiere decir vacío: el cierre no
+// inscribe a nadie en la caja del año entrante. Lo único que nace es el
+// renglón que necesita un sobrante conservado para no perderse, y nace
+// con descuento en cero. Ver el comentario junto a `naceCaja`.
 //
 // Dos reglas que no se rompen en este archivo:
 //
@@ -468,22 +473,33 @@ router.post('/cierre-anio', async (req, res) => {
       const guardaSobrante = sobrante > 0 && d.sobrante === NUEVA_CAJA;
       const montoNuevaCaja = guardaSobrante ? sobrante : 0;
 
-      // En las dos tablas `monto` es el compromiso pactado — lo que se le
-      // descuenta a la persona cada periodo —, así que se renueva el
-      // mismo del año que cierra: el cierre no renegocia cuánto ahorra
-      // nadie. El dinero que se arrastra entra como ABONO, que es donde
-      // vive el saldo real.
+      // EMPLEADOS: el año nuevo arranca VACÍO. El cierre no inscribe a
+      // nadie; quién ahorra el año entrante y cuánto se decide dando de
+      // alta su caja, como cualquier alta. Antes el cierre copiaba el
+      // descuento del año que cerraba, y la pantalla amanecía con 20
+      // renglones que nadie registró.
       //
-      // Antes, del lado de empleados, el sobrante se escribía en `monto`.
-      // Eso no lo guardaba: lo convertía en descuento. Conservar $5,000
-      // le dejaba a la persona un descuento de $5,000 en cada nómina del
-      // año entrante.
-      if (f.CAJA > 0 && !f.YA_TIENE_CAJA_SIGUIENTE) {
+      // La única excepción es el sobrante que se decidió conservar: ese
+      // dinero necesita dónde vivir, y su lugar es un renglón del año
+      // nuevo con sus abonos colgando. Nace con DESCUENTO EN CERO, para
+      // que guardar el sobrante no inscriba a nadie de rebote.
+      //
+      // EXTERNOS se queda igual: ahí `monto` es el compromiso pactado y
+      // no lo lee ninguna nómina, así que renovarlo no le descuenta nada
+      // a nadie por sorpresa.
+      //
+      // OJO con borrar esto: la nómina busca la caja del año en curso
+      // (`ch.ano = YEAR(CURDATE())`). Quien no tenga renglón ese año no
+      // ahorra, y nada lo avisa: la nómina sale normal, solo sin ese
+      // descuento.
+      const naceCaja = esEmpleados ? montoNuevaCaja > 0 : f.CAJA > 0;
+
+      if (naceCaja && !f.YA_TIENE_CAJA_SIGUIENTE) {
         const [cn] = await conexion.query(
           esEmpleados
             ? 'INSERT INTO caja_ahorro (ID_EMPLOYEE, monto, ano) VALUES (?, ?, ?)'
             : 'INSERT INTO caja_ahorro_externo (ID_EXTERNO, monto, ano) VALUES (?, ?, ?)',
-          [f.ID_PERSONA, f.COMPROMISO || 0, anio + 1]);
+          [f.ID_PERSONA, esEmpleados ? 0 : (f.COMPROMISO || 0), anio + 1]);
         idCajaNueva = cn.insertId;
 
         if (montoNuevaCaja > 0) {
