@@ -129,10 +129,28 @@ router.put('/caja-ahorro/:id', async (req, res) => {
   }
 });
 
+// Un año ya cerrado no se toca: su caja y sus abonos son el respaldo
+// del cierre — cuánto tenía cada quien, qué se le aplicó al préstamo y
+// qué se le entregó. Borrar la caja se lleva sus abonos en cascada.
+// Del lado de externos esto ya costó $70,000 de historial sin respaldo.
 router.delete('/caja-ahorro/:id', async (req, res) => {
   const idCaja = req.params.id;
 
   try {
+    const [estado] = await dbPromesa.query(
+      `SELECT ca.ano,
+              EXISTS (SELECT 1 FROM cierre_anio ci
+                       WHERE ci.ANIO = ca.ano AND ci.AMBITO = 'EMPLEADOS') AS cerrado
+         FROM caja_ahorro ca
+        WHERE ca.id_caja_ahorro = ?`, [idCaja]);
+
+    if (estado.length && Number(estado[0].cerrado)) {
+      return res.status(409).json({
+        error: `El año ${estado[0].ano} ya se cerró. Esta caja es el respaldo ` +
+               `de ese cierre, así que no se puede borrar.`
+      });
+    }
+
     const [result] = await dbPromesa.query('DELETE FROM caja_ahorro WHERE id_caja_ahorro = ?', [idCaja]);
 
     if (result.affectedRows === 0) {

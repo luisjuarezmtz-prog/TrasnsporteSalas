@@ -68,6 +68,7 @@ const MAPA = [
 
   // --- Caja de ahorro (personal externo)  (cajaAhorroExterno.js) ---
   ['GET', '/caja-ahorro-externo', ['grupo-personal-externo']],
+  ['GET', '/caja-ahorro-externo/anios', ['grupo-personal-externo']],
   ['POST', '/caja-ahorro-externo', ['grupo-personal-externo']],
   ['DELETE', '/caja-ahorro-externo/:id', ['grupo-personal-externo']],
   ['PUT', '/caja-ahorro-externo/:id', ['grupo-personal-externo']],

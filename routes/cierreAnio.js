@@ -1,10 +1,10 @@
 // routes/cierreAnio.js — Cierre de año: la caja de ahorro paga los
 // préstamos y el año nuevo arranca limpio.
 //
-// Del lado de EMPLEADOS "limpio" quiere decir vacío: el cierre no
-// inscribe a nadie en la caja del año entrante. Lo único que nace es el
-// renglón que necesita un sobrante conservado para no perderse, y nace
-// con descuento en cero. Ver el comentario junto a `naceCaja`.
+// "Limpio" quiere decir vacío, en empleados y en externos por igual: el
+// cierre no inscribe a nadie en la caja del año entrante. Lo único que
+// nace es el renglón que necesita un sobrante conservado para no
+// perderse, y nace en cero. Ver el comentario junto a `naceCaja`.
 //
 // Dos reglas que no se rompen en este archivo:
 //
@@ -484,22 +484,24 @@ router.post('/cierre-anio', async (req, res) => {
       // nuevo con sus abonos colgando. Nace con DESCUENTO EN CERO, para
       // que guardar el sobrante no inscriba a nadie de rebote.
       //
-      // EXTERNOS se queda igual: ahí `monto` es el compromiso pactado y
-      // no lo lee ninguna nómina, así que renovarlo no le descuenta nada
-      // a nadie por sorpresa.
+      // EXTERNOS se comporta igual. Ahí `monto` es el compromiso pactado
+      // y no lo lee ninguna nómina, así que renovarlo no le descontaba
+      // nada a nadie por sorpresa; pero igual llenaba la pantalla de
+      // gente que nadie dio de alta, y la decisión de quién sigue
+      // ahorrando es de quien da el alta, no del cierre.
       //
       // OJO con borrar esto: la nómina busca la caja del año en curso
-      // (`ch.ano = YEAR(CURDATE())`). Quien no tenga renglón ese año no
+      // (`ch.ano = YEAR(CURDATE())`). Un empleado sin renglón ese año no
       // ahorra, y nada lo avisa: la nómina sale normal, solo sin ese
       // descuento.
-      const naceCaja = esEmpleados ? montoNuevaCaja > 0 : f.CAJA > 0;
+      const naceCaja = montoNuevaCaja > 0;
 
       if (naceCaja && !f.YA_TIENE_CAJA_SIGUIENTE) {
         const [cn] = await conexion.query(
           esEmpleados
             ? 'INSERT INTO caja_ahorro (ID_EMPLOYEE, monto, ano) VALUES (?, ?, ?)'
             : 'INSERT INTO caja_ahorro_externo (ID_EXTERNO, monto, ano) VALUES (?, ?, ?)',
-          [f.ID_PERSONA, esEmpleados ? 0 : (f.COMPROMISO || 0), anio + 1]);
+          [f.ID_PERSONA, 0, anio + 1]);
         idCajaNueva = cn.insertId;
 
         if (montoNuevaCaja > 0) {
