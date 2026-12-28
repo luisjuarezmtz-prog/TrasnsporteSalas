@@ -43,7 +43,13 @@ router.get('/caja-ahorro/anios', async (req, res) => {
       porOmision = Math.max(...anios.map(a => a.anio)) + 1;
       anios.unshift({ anio: porOmision, cuantas: 0, cerrado: false });
     } else {
-      porOmision = new Date().getFullYear();
+      // Ni una sola caja: no hay años de donde partir. El año en curso
+      // sirve, salvo que ya se haya cerrado — que es justo el estado en
+      // que quedó producción al vaciar el año nuevo. Entonces el año de
+      // trabajo es el siguiente al último cerrado.
+      const [cerr] = await dbPromesa.query(
+        'SELECT COALESCE(MAX(ANIO), 0) ultimo FROM cierre_anio WHERE AMBITO = ?', ['EMPLEADOS']);
+      porOmision = Math.max(new Date().getFullYear(), Number(cerr[0].ultimo) + 1);
       anios.push({ anio: porOmision, cuantas: 0, cerrado: false });
     }
 
