@@ -5,17 +5,30 @@ const express = require('express');
 const router = express.Router();
 const { dbPromesa } = require('../config/db');
 
+// La pantalla dice "empleados con caja de ahorro ACTIVA", pero esto
+// traía la tabla entera, de todos los años. Mientras hubo un solo año no
+// se notó; en cuanto el cierre creó el del año siguiente, la lista
+// quedó con los dos revueltos y sin forma de distinguirlos.
+//
+// Por omisión se devuelve el año en curso, que es lo que la pantalla
+// dice mostrar. `anio` pide otro, y `anio=todos` trae el historial
+// completo para quien lo necesite.
 router.get('/caja-ahorro', async (req, res) => {
   try {
+    const pedido = String(req.query.anio || '').trim().toLowerCase();
+    const todos = pedido === 'todos';
+    const anio = /^\d{4}$/.test(pedido) ? Number(pedido) : new Date().getFullYear();
+
     const query = `
             SELECT ca.id_caja_ahorro as id, ca.ID_EMPLOYEE,  CONCAT(e.FIRST_NAME, ' ', e.PARENTAL_LAST) AS EMPLEADO, monto,
             ano AS fecha
             FROM caja_ahorro ca
             INNER JOIN employees e
              ON ca.id_employee = e.ID_EMPLOYEE
-            ORDER BY id_caja_ahorro DESC
+            ${todos ? '' : 'WHERE ca.ano = ?'}
+            ORDER BY ca.ano DESC, id_caja_ahorro DESC
         `;
-    const [rows] = await dbPromesa.query(query);
+    const [rows] = await dbPromesa.query(query, todos ? [] : [anio]);
     res.json(rows);
   } catch (error) {
     console.error('Error al obtener cajas de ahorro:', error);

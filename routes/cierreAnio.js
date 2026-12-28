@@ -48,11 +48,43 @@ function validarAnio(valor) {
 async function fotoEmpleados(conexion, anio) {
   const q = conexion || dbPromesa;
 
+  // OJO CON `caja_ahorro.monto`: NO es el dinero guardado, es el
+  // DESCUENTO que se le aplica a la persona en cada nómina. Así lo lee
+  // routes/nomina.js (`ch.monto AS CASHIER_DISCOUNT`) y así lo nombra el
+  // reporte ("Monto Asignado"). Sumarlo daba una caja ridículamente
+  // pequeña: en producción vio $30,900 donde la gente llevaba $786,765,
+  // y por eso condonó $160,531 que sí estaban cubiertos.
+  //
+  // Lo ahorrado de verdad son los descuentos que ya se le hicieron a la
+  // persona en las nóminas del año, más lo que haya entrado a la caja
+  // sin pasar por nómina (hoy: el sobrante que arrastró el cierre
+  // anterior). Es la misma cuenta que hace fotoExternos, que siempre
+  // estuvo bien porque allá el saldo vivía en su tabla de abonos.
+  //
+  // Solo cuenta la nómina AUTORIZADA: un borrador que nadie aprobó no
+  // le quitó dinero a nadie, y darlo por ahorrado le pagaría préstamos
+  // con dinero que nunca salió.
+  //
+  // Las dos sumas van como subconsultas y no como JOIN a propósito: una
+  // persona puede tener más de un renglón de caja en el mismo año, y un
+  // JOIN multiplicaría los descuentos de nómina por esos renglones.
   const [cajas] = await q.query(
-    `SELECT ca.ID_EMPLOYEE AS ID_PERSONA, SUM(ca.monto) AS CAJA
+    `SELECT ca.ID_EMPLOYEE AS ID_PERSONA,
+            COALESCE((SELECT ROUND(SUM(p.CASHIER_DISCOUNT))
+                        FROM payroll p
+                       WHERE p.ID_EMPLOYEE = ca.ID_EMPLOYEE
+                         AND YEAR(p.PERIOD_END) = ?
+                         AND p.STATUS_PAYROLL = 1), 0)
+          + COALESCE((SELECT SUM(ab.MONTO_ABONO)
+                        FROM caja_ahorro_abonos ab
+                       WHERE ab.ID_CAJA_AHORRO IN (
+                               SELECT c2.id_caja_ahorro FROM caja_ahorro c2
+                                WHERE c2.ID_EMPLOYEE = ca.ID_EMPLOYEE AND c2.ano = ca.ano)), 0)
+            AS CAJA,
+            SUM(ca.monto) AS COMPROMISO
        FROM caja_ahorro ca
       WHERE ca.ano = ?
-      GROUP BY ca.ID_EMPLOYEE`, [anio]);
+      GROUP BY ca.ID_EMPLOYEE, ca.ano`, [anio, anio]);
 
   // El préstamo activo trae su saldo calculado en vivo (monto - abonos),
   // igual que lo calcula routes/prestamos.js. Por diseño del sistema
@@ -436,26 +468,34 @@ router.post('/cierre-anio', async (req, res) => {
       const guardaSobrante = sobrante > 0 && d.sobrante === NUEVA_CAJA;
       const montoNuevaCaja = guardaSobrante ? sobrante : 0;
 
+      // En las dos tablas `monto` es el compromiso pactado — lo que se le
+      // descuenta a la persona cada periodo —, así que se renueva el
+      // mismo del año que cierra: el cierre no renegocia cuánto ahorra
+      // nadie. El dinero que se arrastra entra como ABONO, que es donde
+      // vive el saldo real.
+      //
+      // Antes, del lado de empleados, el sobrante se escribía en `monto`.
+      // Eso no lo guardaba: lo convertía en descuento. Conservar $5,000
+      // le dejaba a la persona un descuento de $5,000 en cada nómina del
+      // año entrante.
       if (f.CAJA > 0 && !f.YA_TIENE_CAJA_SIGUIENTE) {
-        if (esEmpleados) {
-          const [cn] = await conexion.query(
-            'INSERT INTO caja_ahorro (ID_EMPLOYEE, monto, ano) VALUES (?, ?, ?)',
-            [f.ID_PERSONA, montoNuevaCaja, anio + 1]);
-          idCajaNueva = cn.insertId;
-        } else {
-          // En externos `monto` es el compromiso pactado: se renueva el
-          // mismo del año que cierra. El dinero que se arrastra entra
-          // como abono, que es donde vive el saldo real.
-          const [cn] = await conexion.query(
-            'INSERT INTO caja_ahorro_externo (ID_EXTERNO, monto, ano) VALUES (?, ?, ?)',
-            [f.ID_PERSONA, f.COMPROMISO || 0, anio + 1]);
-          idCajaNueva = cn.insertId;
-          if (montoNuevaCaja > 0) {
-            await conexion.query(
-              `INSERT INTO caja_ahorro_externo_abonos (ID_CAJA_AHORRO_EXTERNO, MONTO_ABONO, USUARIO, FECHA_CREACION)
-               VALUES (?, ?, ?, NOW())`,
-              [idCajaNueva, montoNuevaCaja, usuario]);
-          }
+        const [cn] = await conexion.query(
+          esEmpleados
+            ? 'INSERT INTO caja_ahorro (ID_EMPLOYEE, monto, ano) VALUES (?, ?, ?)'
+            : 'INSERT INTO caja_ahorro_externo (ID_EXTERNO, monto, ano) VALUES (?, ?, ?)',
+          [f.ID_PERSONA, f.COMPROMISO || 0, anio + 1]);
+        idCajaNueva = cn.insertId;
+
+        if (montoNuevaCaja > 0) {
+          await conexion.query(
+            esEmpleados
+              ? `INSERT INTO caja_ahorro_abonos (ID_CAJA_AHORRO, MONTO_ABONO, CONCEPTO, USUARIO, FECHA_CREACION)
+                 VALUES (?, ?, ?, ?, NOW())`
+              : `INSERT INTO caja_ahorro_externo_abonos (ID_CAJA_AHORRO_EXTERNO, MONTO_ABONO, USUARIO, FECHA_CREACION)
+                 VALUES (?, ?, ?, NOW())`,
+            esEmpleados
+              ? [idCajaNueva, montoNuevaCaja, 'Sobrante del cierre ' + anio, usuario]
+              : [idCajaNueva, montoNuevaCaja, usuario]);
         }
       }
 

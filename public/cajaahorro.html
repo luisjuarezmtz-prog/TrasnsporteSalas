@@ -57,13 +57,19 @@
         </div>
 
         <div class="panel" style="grid-column:span 2;">
-            <h2>Empleados con Caja de Ahorro Activa</h2>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <h2 style="margin:0;">Empleados con Caja de Ahorro Activa</h2>
+                <label class="hint" style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
+                    Periodo
+                    <select id="filtroAnio" onchange="obtenerCajasAhorro()" style="width:auto;"></select>
+                </label>
+            </div>
 
             <table>
                 <thead>
                     <tr>
                         <th>Empleado</th>
-                        <th>Monto/Valor</th>
+                        <th title="Lo que se le descuenta a la persona en cada nómina. No es el ahorro acumulado.">Descuento por nómina</th>
                         <th>Periodo</th>
                         <th class="text-center">Acciones</th>
                     </tr>
@@ -123,9 +129,30 @@
             });
         }
 
+        // El selector se arma una sola vez, con el año en curso, el
+        // siguiente (que el cierre crea por adelantado) y los dos
+        // anteriores. Se deja preseleccionado el año en curso: es lo que
+        // el título promete mostrar.
+        function prepararFiltroAnio() {
+            const select = document.getElementById('filtroAnio');
+            if (select.options.length) return;
+            const hoy = new Date().getFullYear();
+            [hoy + 1, hoy, hoy - 1, hoy - 2].forEach(a => {
+                const op = document.createElement('option');
+                op.value = a; op.textContent = a;
+                if (a === hoy) op.selected = true;
+                select.appendChild(op);
+            });
+            const todos = document.createElement('option');
+            todos.value = 'todos'; todos.textContent = 'Todos los años';
+            select.appendChild(todos);
+        }
+
         async function obtenerCajasAhorro() {
+            prepararFiltroAnio();
+            const anio = document.getElementById('filtroAnio').value;
             try {
-                const res = await fetch('/api/caja-ahorro');
+                const res = await fetch('/api/caja-ahorro?anio=' + encodeURIComponent(anio));
                 if (res.ok) {
                     listaCajasAsignadas = await res.json();
                     renderizarTabla();
@@ -141,7 +168,8 @@
             tbody.innerHTML = '';
 
             if (listaCajasAsignadas.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="4" class="hint" style="text-align:center;">No hay empleados con caja de ahorro asignada.</td></tr>`;
+                const anio = document.getElementById('filtroAnio').value;
+                tbody.innerHTML = `<tr><td colspan="4" class="hint" style="text-align:center;">No hay empleados con caja de ahorro asignada${anio === 'todos' ? '' : ' en ' + escapeHtml(anio)}.</td></tr>`;
                 return;
             }
 
