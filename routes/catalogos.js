@@ -57,4 +57,37 @@ router.get('/tipos-movimientos', (req, res) => {
   });
 });
 
+// --- CATÁLOGOS DEL CHECK DE CAJAS (marca, tipo y transmisión) ---
+// Los tres combos del formulario de Check de Cajas. Se mandan en una
+// sola consulta y no en tres endpoints porque la pantalla siempre los
+// necesita juntos al abrir, y así no se pagan tres viajes al servidor.
+//
+// Solo salen los ACTIVOS: dar de baja un valor en Catálogos lo retira
+// del formulario. Los checks ya guardados conservan el texto que tenían
+// y el front lo vuelve a agregar al combo al abrirlos para editar (ver
+// llenarSelect en public/app.js), para que nadie pierda un dato por
+// abrir un check viejo.
+router.get('/catalogos-caja', (req, res) => {
+  const sql = `
+    SELECT 'marcas' AS GRUPO, MARCA_CAJA_NAME AS NOMBRE
+      FROM c_marcas_caja WHERE STATUS = 1
+    UNION ALL
+    SELECT 'tipos', TIPO_CAJA_NAME
+      FROM c_tipos_caja WHERE STATUS = 1
+    UNION ALL
+    SELECT 'transmisiones', TIPO_TRANSMISION_NAME
+      FROM c_tipos_transmision WHERE STATUS = 1
+    ORDER BY GRUPO ASC, NOMBRE ASC`;
+
+  db.query(sql, (err, rows) => {
+    if (err) {
+      console.error('Error al consultar los catálogos de caja:', err);
+      return res.status(500).json({ error: 'Error al consultar los catálogos de caja.' });
+    }
+    const salida = { marcas: [], tipos: [], transmisiones: [] };
+    rows.forEach(r => salida[r.GRUPO].push(r.NOMBRE));
+    res.json(salida);
+  });
+});
+
 module.exports = router;

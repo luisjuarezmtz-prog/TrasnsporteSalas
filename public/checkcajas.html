@@ -63,13 +63,15 @@
     <div class="field"><label>Motor</label><input type="text" id="motor"></div>
   </div>
 
-  <!-- Fila 3: Caja (Marca de Caja es el combo que sustituye al campo libre Marca) -->
+  <!-- Fila 3: Caja (Marca de Caja es el combo que sustituye al campo libre Marca)
+       Las opciones de este combo, el de Tipo de caja y el de transmisión ya
+       NO se escriben aquí: salen del módulo de Catálogos del Sistema y las
+       carga cargarCatalogosCaja() en app.js. Para agregar o quitar una marca
+       se usa esa pantalla, no este archivo. -->
   <div class="grid grid-4" style="margin-bottom:12px;">
     <div class="field"><label>Marca de Caja</label>
       <select id="marcaCaja">
         <option value="">Seleccione marca...</option>
-        <option>UTILITY</option><option>WABASH</option><option>GREAT DANE</option>
-        <option>STOUGHTON</option><option>HYUNDAI</option><option>OTRA</option>
       </select>
     </div>
     <div class="field"><label>Modelo (Año)</label><input type="text" id="modelo"></div>
@@ -80,16 +82,11 @@
   <!-- Fila 4: Tipo de caja y transmisión -->
   <div class="grid grid-4" style="margin-bottom:12px;">
     <div class="field"><label>Tipo de caja</label>
-      <select id="tipoCaja">
-        <option value="SECA">SECA</option>
-        <option value="REFRIGERADA">REFRIGERADA</option>
-        <option value="OTRA">OTRA</option>
-      </select>
+      <select id="tipoCaja"></select>
     </div>
     <div class="field"><label>Tipo de Caja (transmisión)</label>
       <select id="tipoCajaTransmision">
         <option value="">Seleccione tipo...</option>
-        <option>AUTOMÁTICA</option><option>MECÁNICA</option><option>AUTOMATIZADA</option>
       </select>
     </div>
   </div>

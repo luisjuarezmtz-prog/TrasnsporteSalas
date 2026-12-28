@@ -88,6 +88,8 @@ const MAPA = [
   ['GET', '/personal-externo', ['grupo-personal-externo']],
   // catálogo compartido: lo usan esas pantallas
   ['GET', '/tipos-movimientos', ['grupo-viajes']],
+  // marca, tipo y transmisión de caja: solo los lee el Check de Cajas
+  ['GET', '/catalogos-caja', ['grupo-cajas']],
 
   // --- Catálogos del sistema  (catalogosAdmin.js) ---
   ['GET', '/catalogos-admin/:tipo', ['grupo-admin']],

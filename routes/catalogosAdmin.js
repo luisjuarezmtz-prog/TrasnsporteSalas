@@ -1,6 +1,7 @@
 // routes/catalogosAdmin.js — Alta / edición / baja genérica de catálogos
 // del sistema (Cedis, Bancos, Tipos de Movimiento, Tipos de Documento,
-// Tipos de Empleado, Tipos de Contrato, Escolaridad, Género).
+// Tipos de Empleado, Tipos de Contrato, Escolaridad, Género, Marcas y
+// Tipos de Caja).
 //
 // Por seguridad (evitar inyección SQL vía nombre de tabla/columna) solo
 // se permite operar sobre los catálogos listados en CATALOGOS, y solo
@@ -107,6 +108,32 @@ const CATALOGOS = {
     tabla: 'c_document_types_trailer',
     idColumna: 'ID_DOCUMENT_TYPE',
     nombreColumna: 'DOCUMENT_TYPE_NAME',
+    campos: [],
+  },
+  // Los tres combos del Check de Cajas. Antes venían escritos a mano en
+  // public/checkcajas.html, así que agregar una marca obligaba a tocar
+  // el HTML y redesplegar. El check guarda el TEXTO, no el id: dar de
+  // baja un valor aquí solo deja de ofrecerlo en el formulario, los
+  // checks viejos lo conservan. Ver migrations/Server/2026_12_catalogos_caja.sql.
+  marcas_caja: {
+    label: 'Marcas de Caja',
+    tabla: 'c_marcas_caja',
+    idColumna: 'ID_MARCA_CAJA',
+    nombreColumna: 'MARCA_CAJA_NAME',
+    campos: [],
+  },
+  tipos_caja: {
+    label: 'Tipos de Caja',
+    tabla: 'c_tipos_caja',
+    idColumna: 'ID_TIPO_CAJA',
+    nombreColumna: 'TIPO_CAJA_NAME',
+    campos: [],
+  },
+  tipos_transmision: {
+    label: 'Tipos de Caja (Transmisión)',
+    tabla: 'c_tipos_transmision',
+    idColumna: 'ID_TIPO_TRANSMISION',
+    nombreColumna: 'TIPO_TRANSMISION_NAME',
     campos: [],
   },
   tipos_mantenimiento: {

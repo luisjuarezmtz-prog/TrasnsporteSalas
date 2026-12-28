@@ -27,6 +27,68 @@ const VISTA_LABEL  = {
 let marcas    = [];
 let editingId = null;
 
+// ── Catálogos de caja (marca, tipo y transmisión) ────────────
+// Estas tres listas ya no viven en checkcajas.html: se administran
+// desde Catálogos del Sistema y se piden al abrir la pantalla.
+//
+// Un combo nunca pierde el valor que ya traía: si no está en la lista
+// que llegó del servidor, se conserva y se marca "(fuera de catálogo)".
+// Eso tapa los dos casos que si no borrarían un dato sin avisar:
+//   1. Se abre un check viejo con una marca que después se dio de baja.
+//      Lo resuelve setV, que agrega la opción al poblar el formulario.
+//   2. El check se carga ANTES de que lleguen los catálogos (son dos
+//      peticiones distintas y el orden no está garantizado). Lo resuelve
+//      llenarSelect, que respeta el valor que el combo ya tenía.
+// Entre los dos, el orden de llegada deja de importar. El valor se
+// guarda igual al grabar; solo deja de ofrecerse para capturas nuevas,
+// que es justo lo que significa dar de baja.
+function llenarSelect(id, valores, placeholder) {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  const actual = sel.value;
+  const lista = (valores || []).slice();
+  if (actual && !lista.includes(actual)) lista.push(actual);
+
+  sel.innerHTML = '';
+  if (placeholder !== null) {
+    const op = document.createElement('option');
+    op.value = '';
+    op.textContent = placeholder;
+    sel.appendChild(op);
+  }
+  lista.forEach(v => {
+    const op = document.createElement('option');
+    op.value = v;
+    op.textContent = (valores || []).includes(v) ? v : `${v} (fuera de catálogo)`;
+    sel.appendChild(op);
+  });
+  sel.value = actual;
+}
+
+async function cargarCatalogosCaja() {
+  let cat = { marcas: [], tipos: [], transmisiones: [] };
+  try {
+    const resp = await fetch('/api/catalogos-caja');
+    if (resp.ok) cat = await resp.json();
+    else toast('No se pudieron cargar los catálogos de caja', true);
+  } catch {
+    toast('No se pudieron cargar los catálogos de caja', true);
+  }
+
+  llenarSelect('marcaCaja', cat.marcas, 'Seleccione marca...');
+  llenarSelect('tipoCajaTransmision', cat.transmisiones, 'Seleccione tipo...');
+
+  // Tipo de caja no lleva placeholder: el formulario siempre abrió con
+  // SECA preseleccionada y eso se respeta. Se busca SECA por nombre y
+  // no por posición, para que reordenar o renombrar el catálogo no
+  // cambie en silencio el valor por omisión. Si el combo ya traía algo
+  // (un check cargado antes que los catálogos) se deja como estaba.
+  const tc = document.getElementById('tipoCaja');
+  const previo = tc ? tc.value : '';
+  llenarSelect('tipoCaja', cat.tipos, null);
+  if (tc && !previo && (cat.tipos || []).includes('SECA')) tc.value = 'SECA';
+}
+
 // ── Acordeón ────────────────────────────────────────────────
 function initAcordeon() {
   document.querySelectorAll('.panel').forEach(panel => {
@@ -313,7 +375,24 @@ async function cargarCheck(id) {
   }
 }
 
-function setV(id, val) { const el = document.getElementById(id); if (el) el.value = val||''; }
+// OJO: asignarle a un <select> un valor que no está entre sus opciones
+// lo deja VACÍO, sin error. Como marca, tipo y transmisión ahora salen
+// de un catálogo que se puede dar de baja, un check viejo con una marca
+// retirada se habría abierto en blanco y, al volver a guardarlo, la
+// marca se habría perdido. Por eso aquí la opción se agrega al vuelo.
+function setV(id, val) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const valor = val || '';
+  if (el.tagName === 'SELECT' && valor &&
+      ![...el.options].some(o => o.value === valor)) {
+    const op = document.createElement('option');
+    op.value = valor;
+    op.textContent = `${valor} (fuera de catálogo)`;
+    el.appendChild(op);
+  }
+  el.value = valor;
+}
 function setR(name, val) {
   if (!val) return;
   const el = document.querySelector(`input[name="${name}"][value="${val}"]`);
@@ -701,6 +780,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderTablaComponentes();
   initVistas();
   initAcordeon();
+  cargarCatalogosCaja();
 
   document.getElementById('btnGuardar').addEventListener('click', guardarCheck);
   document.getElementById('btnLimpiar').addEventListener('click', () => {
