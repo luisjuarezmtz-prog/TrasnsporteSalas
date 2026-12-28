@@ -487,7 +487,7 @@ function revisarCobertura(app) {
     if (bajoApi) recorrer(capa);
   }
 
-  const PUBLICAS = new Set(['POST /login', 'POST /logout', 'GET /sesion']);
+  const PUBLICAS = new Set(['POST /login', 'POST /logout', 'GET /sesion', 'POST /tareas/:tarea']);
   const faltantes = [];
   for (const r of montadas) {
     if (PUBLICAS.has(r.metodo + ' ' + r.ruta)) continue;

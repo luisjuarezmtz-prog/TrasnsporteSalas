@@ -79,6 +79,11 @@ app.use('/uploads', requiereSesion, express.static(UPLOADS_DIR));
 // haber iniciado sesión; todo lo demás pasa por el guardia de abajo.
 app.use('/api', require('./routes/auth'));
 
+// Tareas programadas. Tambien publica, y por la misma razon que /login:
+// quien la llama es el cron del servidor, que no inicia sesion ni puede.
+// Se protege con un token propio; ver routes/tareas.js.
+app.use('/api', require('./routes/tareas'));
+
 // ── A partir de aquí, TODO /api exige sesión y permiso ────────────────────
 // Dos líneas que cubren los 210 endpoints. Importa que estén antes de los
 // `app.use` que siguen: una ruta nueva queda cubierta sola, sin que nadie
