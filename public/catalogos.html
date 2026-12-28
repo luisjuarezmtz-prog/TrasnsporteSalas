@@ -56,6 +56,53 @@
     </div>
 </div>
 
+<!-- Bitacora: aviso diario de movimientos ------------------------------
+     La bitacora se graba sola y la manda el cron; aqui solo se decide a
+     que hora sale, a quien le llega y si esta encendida. -->
+<div class="panel">
+    <h3 style="margin-top:0;">📋 Bitácora de movimientos</h3>
+    <p class="hint" style="margin-bottom:14px;">
+        Cada alta, cambio y baja del sistema queda registrada con el usuario que la hizo,
+        y se envía un resumen diario por correo. Las consultas no se registran.
+        <b>La hora es hora de México</b>, no la del servidor.
+    </p>
+
+    <div class="grid" style="grid-template-columns:auto 160px 2fr;gap:14px;align-items:end;margin-bottom:14px;">
+        <div class="field">
+            <label>Aviso diario</label>
+            <select id="bitacoraActivo">
+                <option value="1">Encendido</option>
+                <option value="0">Apagado</option>
+            </select>
+        </div>
+        <div class="field">
+            <label>Hora de envío</label>
+            <input type="time" id="bitacoraHora" step="60">
+        </div>
+        <div class="field">
+            <label>Destinatarios (separados por coma)</label>
+            <input type="text" id="bitacoraDestinatarios" placeholder="correo@dominio.com, otro@dominio.com">
+        </div>
+    </div>
+
+    <div class="grid" style="grid-template-columns:160px 1fr auto auto;gap:14px;align-items:end;">
+        <div class="field">
+            <label>Conservar (meses)</label>
+            <input type="number" id="bitacoraRetencion" min="0" max="240" step="1">
+        </div>
+        <p class="hint" id="bitacoraEstado" style="margin:0 0 10px;"></p>
+        <button class="ghost" onclick="enviarBitacoraAhora()">📤 Enviar ahora</button>
+        <button class="primary" onclick="guardarBitacora()">💾 Guardar</button>
+    </div>
+
+    <p class="hint" style="margin:14px 0 0;">
+        El correo sale con lo capturado <b>hasta esa hora</b>. Lo que se registre después
+        queda guardado en la bitácora, pero ya no entra en el correo de ese día:
+        si lo quiere completo, ponga la hora cerca de la medianoche.
+        «Conservar» borra los movimientos más viejos que ese número de meses; 0 = no borrar nunca.
+    </p>
+</div>
+
 <!-- MODAL ALTA -->
 <div class="modal fade" id="modalNuevoValor" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
@@ -368,8 +415,83 @@
         });
     }
 
+    // --- Bitacora de movimientos ---------------------------------------
+    function cargarBitacora() {
+        fetch('/api/bitacora/config')
+            .then(r => r.json())
+            .then(c => {
+                document.getElementById('bitacoraActivo').value = c.activo ? '1' : '0';
+                document.getElementById('bitacoraHora').value = c.hora || '20:00';
+                document.getElementById('bitacoraDestinatarios').value = c.destinatarios || '';
+                document.getElementById('bitacoraRetencion').value = c.mesesRetencion;
+
+                // Se muestra la hora de Mexico que calcula el servidor: si
+                // alguna vez saliera distinta de la del reloj de pared, el
+                // problema se ve aqui y no cuando el correo llega a deshoras.
+                const partes = [];
+                if (c.ahoraMexico) partes.push('Ahora en M\u00e9xico son las ' + c.ahoraMexico.hora + '.');
+                partes.push(c.totalMovimientos + ' movimiento(s) registrados.');
+                if (c.ultimoEnvio) {
+                    partes.push('\u00daltimo env\u00edo: ' + String(c.ultimoEnvio.FECHA).slice(0, 10) +
+                        ' (' + c.ultimoEnvio.MOVIMIENTOS + ').');
+                } else {
+                    partes.push('Todav\u00eda no se env\u00eda ninguno.');
+                }
+                document.getElementById('bitacoraEstado').textContent = partes.join(' ');
+            })
+            .catch(err => {
+                console.error('Error:', err);
+                document.getElementById('bitacoraEstado').textContent =
+                    'No se pudo leer la configuraci\u00f3n de la bit\u00e1cora.';
+            });
+    }
+
+    function guardarBitacora() {
+        const cuerpo = {
+            activo: document.getElementById('bitacoraActivo').value === '1',
+            hora: document.getElementById('bitacoraHora').value,
+            destinatarios: document.getElementById('bitacoraDestinatarios').value,
+            mesesRetencion: document.getElementById('bitacoraRetencion').value,
+        };
+        fetch('/api/bitacora/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cuerpo),
+        })
+            .then(r => r.json())
+            .then(res => {
+                showAlert(res.message, res.success ? 'success' : 'error');
+                if (res.success) cargarBitacora();
+            })
+            .catch(err => {
+                console.error('Error:', err);
+                showAlert('Error al conectar con el servidor.', 'error');
+            });
+    }
+
+    async function enviarBitacoraAhora() {
+        const ok = await showConfirm(
+            'Se enviar\u00e1 ahora mismo el resumen de hoy a los correos configurados. ' +
+            'Esto no cambia el env\u00edo autom\u00e1tico: ese sale igual a su hora.',
+            { title: 'Enviar bit\u00e1cora', confirmText: 'Enviar' });
+        if (!ok) return;
+
+        fetch('/api/bitacora/enviar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+        })
+            .then(r => r.json())
+            .then(res => showAlert(res.message, res.success ? 'success' : 'error'))
+            .catch(err => {
+                console.error('Error:', err);
+                showAlert('Error al conectar con el servidor.', 'error');
+            });
+    }
+
     modalNuevoValor = new bootstrap.Modal(document.getElementById('modalNuevoValor'));
     cargarTiposCatalogo();
+    cargarBitacora();
 </script>
 
 </body>

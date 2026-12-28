@@ -7,6 +7,7 @@ const cors = require('cors');
 const path = require('path');
 const { cargarSesion, requiereSesion, requierePagina } = require('./middleware/sesion');
 const { requierePermiso, revisarCobertura } = require('./middleware/permisos');
+const { registrarEnBitacora } = require('./middleware/bitacora');
 
 const app = express();
 
@@ -88,6 +89,14 @@ app.use('/api', require('./routes/auth'));
 app.use('/api', requiereSesion);
 app.use('/api', requierePermiso);
 
+// ── Bitácora de movimientos ───────────────────────────────────────────────
+// Va DESPUÉS de los dos guardias a propósito: cuando llega aquí ya se
+// sabe quién es y ya se sabe que tenía permiso, así que lo que se
+// registra son movimientos reales y no intentos rechazados. Y va antes
+// de los routers para que un endpoint nuevo quede registrado solo, sin
+// que nadie tenga que acordarse.
+app.use('/api', registrarEnBitacora);
+
 // ── Rutas de la API, agrupadas por dominio ────────────────────────────────
 app.use('/api', require('./routes/catalogos'));
 app.use('/api', require('./routes/empleados'));
@@ -107,6 +116,7 @@ app.use('/api', require('./routes/cierreAnio'));
 app.use('/api', require('./routes/cxc'));
 app.use('/api', require('./routes/proveedores'));
 app.use('/api', require('./routes/catalogosAdmin'));
+app.use('/api', require('./routes/bitacora'));
 app.use('/api', require('./routes/reportes'));
 app.use('/api', require('./routes/trailers'));
 app.use('/api', require('./routes/trailerChecks'));

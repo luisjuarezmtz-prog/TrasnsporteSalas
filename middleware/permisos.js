@@ -91,6 +91,12 @@ const MAPA = [
   // marca, tipo y transmisión de caja: solo los lee el Check de Cajas
   ['GET', '/catalogos-caja', ['grupo-cajas']],
 
+  // --- Bitácora de movimientos  (bitacora.js) ---
+  // Quién hizo qué en todo el sistema: solo Administración.
+  ['GET', '/bitacora/config', ['grupo-admin']],
+  ['PUT', '/bitacora/config', ['grupo-admin']],
+  ['POST', '/bitacora/enviar', ['grupo-admin']],
+
   // --- Catálogos del sistema  (catalogosAdmin.js) ---
   ['GET', '/catalogos-admin/:tipo', ['grupo-admin']],
   ['POST', '/catalogos-admin/:tipo', ['grupo-admin']],
@@ -496,4 +502,23 @@ function revisarCobertura(app) {
   return faltantes;
 }
 
-module.exports = { requierePermiso, olvidar, revisarCobertura, MAPA };
+// -- A que modulo pertenece una ruta ---------------------------------------
+// Lo usa la bitacora (middleware/bitacora.js) para saber bajo que modulo
+// del menu reportar cada movimiento. Se expone en vez de copiar la tabla
+// a proposito: si la copiara, un endpoint nuevo quedaria declarado en un
+// lado y olvidado en el otro, y el movimiento saldria sin modulo sin que
+// nadie se entere.
+//
+// Devuelve el PRIMER modulo declarado. Varios endpoints son catalogos
+// compartidos y declaran dos o tres (GET /empleados lo usan nomina,
+// tarimas y viajes); para la bitacora basta con uno, y el primero es el
+// dueno natural. De todas formas casi todos los compartidos son GET, y
+// la bitacora no registra lecturas.
+function moduloDeRuta(metodo, ruta) {
+  const e = buscar(metodo, ruta);
+  if (!e) return null;
+  const m = e.modulos[0];
+  return m === '*' ? null : m;
+}
+
+module.exports = { requierePermiso, olvidar, revisarCobertura, moduloDeRuta, MAPA };

@@ -6,6 +6,7 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const { db, dbPromesa } = require('../config/db');
 const { crearSesion, cerrarSesion } = require('../middleware/sesion');
+const { registrar: registrarBitacora } = require('../utils/bitacora');
 
 const SALT_ROUNDS = 10;
 
@@ -114,6 +115,25 @@ router.post('/login', (req, res) => {
       }
 
       await crearSesion(req, res, user);
+
+      // El inicio de sesión se registra aquí y no en el middleware de
+      // bitácora porque /login es de las tres rutas públicas: corre
+      // antes del guardia, así que aquel nunca la ve. Solo se anota el
+      // acceso logrado; los intentos fallidos ya tienen su propio
+      // control de bloqueo más arriba y meterlos al correo diario lo
+      // llenaría de ruido.
+      registrarBitacora({
+        idUser: user.ID_USER,
+        usuario: user.USERNAME,
+        modulo: null,
+        accion: 'ACCESO',
+        metodo: 'POST',
+        ruta: '/login',
+        descripcion: 'Inicio de sesión',
+        estado: 200,
+        ip: (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+          .split(',')[0].trim(),
+      });
 
       return res.status(200).json({ message: 'Bienvenido', user: user.USERNAME, rol: user.ID_ROLE });
     } catch (error) {
