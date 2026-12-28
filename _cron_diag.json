@@ -1,1 +1,0 @@
-{"time":"* * * * *","command":"/opt/alt/alt-nodejs22/root/bin/node -e \"console.log('vars:'+Object.keys(process.env).filter(k=>/^(DB_|MAIL_|UPLOADS)/.test(k)).join(','))\""}

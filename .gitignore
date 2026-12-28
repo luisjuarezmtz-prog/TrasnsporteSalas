@@ -22,3 +22,4 @@ respaldo_archivos/
 # Scripts sueltos de apoyo (conexiones a produccion, pruebas de una sola vez).
 # Varios leen .env.produccion: no tienen por que viajar al repo.
 _*.js
+_*.json
