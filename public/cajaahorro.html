@@ -129,27 +129,46 @@
             });
         }
 
-        // El selector se arma una sola vez, con el año en curso, el
-        // siguiente (que el cierre crea por adelantado) y los dos
-        // anteriores. Se deja preseleccionado el año en curso: es lo que
-        // el título promete mostrar.
-        function prepararFiltroAnio() {
+        // El selector se arma con los años que de verdad existen, no con
+        // años adivinados a partir de la fecha. Por omisión se abre en el
+        // año que sigue ABIERTO: al cerrar 2026 el año en curso seguía
+        // siendo 2026, así que adivinarlo mostraba cajas ya liquidadas
+        // bajo un título que dice "activa".
+        let aniosCargados = false;
+        async function prepararFiltroAnio() {
+            if (aniosCargados) return;
             const select = document.getElementById('filtroAnio');
-            if (select.options.length) return;
-            const hoy = new Date().getFullYear();
-            [hoy + 1, hoy, hoy - 1, hoy - 2].forEach(a => {
-                const op = document.createElement('option');
-                op.value = a; op.textContent = a;
-                if (a === hoy) op.selected = true;
-                select.appendChild(op);
-            });
-            const todos = document.createElement('option');
-            todos.value = 'todos'; todos.textContent = 'Todos los años';
-            select.appendChild(todos);
+            try {
+                const res = await fetch('/api/caja-ahorro/anios');
+                if (!res.ok) throw new Error('no se pudieron leer los años');
+                const json = await res.json();
+                select.innerHTML = '';
+                json.anios.forEach(a => {
+                    const op = document.createElement('option');
+                    op.value = a.anio;
+                    op.textContent = a.anio + (a.cerrado ? ' (cerrado)' : '');
+                    if (a.anio === json.porOmision) op.selected = true;
+                    select.appendChild(op);
+                });
+                const todos = document.createElement('option');
+                todos.value = 'todos'; todos.textContent = 'Todos los años';
+                select.appendChild(todos);
+                aniosCargados = true;
+            } catch (e) {
+                // Sin la lista, se cae al año en curso: vale más mostrar
+                // algo que dejar la pantalla en blanco.
+                console.error('Error al obtener los años:', e);
+                if (!select.options.length) {
+                    const op = document.createElement('option');
+                    op.value = new Date().getFullYear();
+                    op.textContent = new Date().getFullYear();
+                    select.appendChild(op);
+                }
+            }
         }
 
         async function obtenerCajasAhorro() {
-            prepararFiltroAnio();
+            await prepararFiltroAnio();
             const anio = document.getElementById('filtroAnio').value;
             try {
                 const res = await fetch('/api/caja-ahorro?anio=' + encodeURIComponent(anio));
@@ -251,6 +270,9 @@
                 if (response.ok) {
                     showAlert(esEdicion ? '¡Registro actualizado con éxito!' : '¡Caja de ahorro registrada con éxito!', 'success');
                     cancelarEdicion();
+                    // Guardar puede estrenar un año que no estaba en la
+                    // lista, así que el selector se vuelve a armar.
+                    aniosCargados = false;
                     await obtenerCajasAhorro(); // Recarga la tabla con los nuevos datos
                 } else {
                     showAlert('Hubo un error al procesar la solicitud.', 'error');
@@ -275,6 +297,8 @@
                 if (response.ok) {
                     showAlert('Registro eliminado correctamente.', 'success');
                     cancelarEdicion(); // Por si acaso estaban editando el mismo que eliminaron
+                    // Borrar puede dejar un año sin ninguna caja.
+                    aniosCargados = false;
                     await obtenerCajasAhorro(); // Recarga la tabla
                 } else {
                     showAlert('No se pudo eliminar el registro.', 'error');

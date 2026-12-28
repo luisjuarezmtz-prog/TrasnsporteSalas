@@ -61,6 +61,7 @@ const MAPA = [
 
   // --- Caja de ahorro (empleados)  (cajaAhorro.js) ---
   ['GET', '/caja-ahorro', ['grupo-nomina']],
+  ['GET', '/caja-ahorro/anios', ['grupo-nomina']],
   ['POST', '/caja-ahorro', ['grupo-nomina']],
   ['DELETE', '/caja-ahorro/:id', ['grupo-nomina']],
   ['PUT', '/caja-ahorro/:id', ['grupo-nomina']],

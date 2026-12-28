@@ -5,6 +5,39 @@ const express = require('express');
 const router = express.Router();
 const { dbPromesa } = require('../config/db');
 
+// Los años que existen, y cuáles ya se cerraron.
+//
+// La pantalla arma su selector con esto en vez de adivinar años a partir
+// de la fecha, y elige por omisión el año que sigue ABIERTO. Un año
+// cerrado ya no tiene cajas activas: sus montos se repartieron o se
+// aplicaron a préstamos, y seguir mostrándolo bajo un título que dice
+// "activa" hace pensar que el cierre no funcionó. Eso fue justo lo que
+// pasó al cerrar 2026 el 27 de diciembre: el año en curso seguía siendo
+// 2026, así que la pantalla mostraba cajas ya liquidadas.
+router.get('/caja-ahorro/anios', async (req, res) => {
+  try {
+    const [rows] = await dbPromesa.query(`
+      SELECT ca.ano AS anio, COUNT(*) AS cuantas,
+             EXISTS (SELECT 1 FROM cierre_anio ci
+                      WHERE ci.ANIO = ca.ano AND ci.AMBITO = 'EMPLEADOS') AS cerrado
+        FROM caja_ahorro ca
+       GROUP BY ca.ano
+       ORDER BY ca.ano DESC`);
+    const anios = rows.map(r => ({
+      anio: Number(r.anio), cuantas: Number(r.cuantas), cerrado: !!Number(r.cerrado)
+    }));
+    // El abierto más antiguo: si 2026 ya se cerró y 2027 está abierto,
+    // se trabaja sobre 2027. Si todos están cerrados, el más reciente.
+    const abiertos = anios.filter(a => !a.cerrado).map(a => a.anio);
+    const porOmision = abiertos.length ? Math.min(...abiertos)
+      : (anios.length ? anios[0].anio : new Date().getFullYear());
+    res.json({ anios, porOmision });
+  } catch (err) {
+    console.error('Error al obtener los años de caja de ahorro:', err);
+    res.status(500).json({ success: false, message: 'Error al obtener los años.' });
+  }
+});
+
 // La pantalla dice "empleados con caja de ahorro ACTIVA", pero esto
 // traía la tabla entera, de todos los años. Mientras hubo un solo año no
 // se notó; en cuanto el cierre creó el del año siguiente, la lista

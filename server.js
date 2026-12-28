@@ -54,7 +54,19 @@ app.use((req, res, next) => {
 
 // Solo se sirve la carpeta public/ (HTML, CSS, JS del cliente e imágenes).
 // El código del servidor (config/, routes/, .env) ya NO es accesible por HTTP.
-app.use(express.static(path.join(__dirname, 'public')));
+//
+// Las pantallas se piden con `no-cache`. No es que no se guarden: el
+// navegador puede conservarlas, pero tiene que preguntar si cambiaron
+// antes de usarlas, y el ETag hace que la respuesta sea un 304 vacío
+// cuando no cambió. Sin esto el navegador se queda con la copia vieja
+// después de un despliegue y la gente ve la pantalla anterior sin
+// manera de saber por qué; ya pasó con el módulo de caja de ahorro.
+// El CSS, el JS y las imágenes se quedan con el comportamiento normal.
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, ruta) => {
+    if (ruta.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
 
 // Archivos subidos (tarjetas de circulación, etc.). Son documentos de la
 // empresa: exigen sesión igual que cualquier otro dato.
