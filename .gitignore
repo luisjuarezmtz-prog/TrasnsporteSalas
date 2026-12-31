@@ -25,3 +25,7 @@ _*.js
 _*.json
 _*.txt
 _*.sh
+
+# Paquetes que arma el escritorio al enviar archivos: duplican lo que ya
+# esta versionado en docs/ y envejecen aparte.
+*.zip
