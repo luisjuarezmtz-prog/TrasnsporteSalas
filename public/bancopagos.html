@@ -167,7 +167,7 @@
                     <span class="hint">Se puede cobrar menos de lo facturado (una retención, una nota de crédito).</span>
                 </div>
                 <div class="field">
-                    <label>Comprobante (PDF/JPG/PNG)</label>
+                    <label>Comprobante (PDF/JPG/PNG) <span id="aComprobanteObligatorio">*</span></label>
                     <input type="file" id="aComprobante" accept="application/pdf,image/jpeg,image/png">
                 </div>
             </div>
@@ -203,7 +203,7 @@
                     <div class="field"><label>Referencia *</label><input type="text" id="mReferencia" placeholder="Folio de la dispersión"></div>
                 </div>
                 <div class="field" style="margin-bottom:14px;">
-                    <label>Comprobante (PDF/JPG/PNG)</label>
+                    <label>Comprobante (PDF/JPG/PNG) *</label>
                     <input type="file" id="mComprobante" accept="application/pdf,image/jpeg,image/png">
                     <span class="hint">Se anexa igual a todas las órdenes del lote.</span>
                 </div>
@@ -451,7 +451,11 @@
             ...(destinos.has(llaveDe(f)) ? { idCuentaDestino: destinos.get(llaveDe(f)) } : {}),
         }))));
         const archivo = document.getElementById('mComprobante').files[0];
-        if (archivo) datos.append('comprobante', archivo);
+        if (!archivo) {
+            showAlert('Adjunta el comprobante de la dispersión: sin comprobante no se puede aplicar.', 'error');
+            return;
+        }
+        datos.append('comprobante', archivo);
 
         const boton = document.getElementById('btnMixto');
         boton.disabled = true;
@@ -609,6 +613,11 @@
         document.getElementById('tituloAplicar').textContent = esPago ? '💵 Registrar el pago' : '💰 Registrar el cobro';
         document.getElementById('btnAplicar').textContent = esPago ? 'Pagar' : 'Cobrar';
 
+        // El comprobante se exige al pagar, no al cobrar: este modal
+        // sirve para las dos cosas y el asterisco tiene que decir la
+        // verdad en cada caso.
+        document.getElementById('aComprobanteObligatorio').hidden = !esPago;
+
         document.getElementById('campoMonto').hidden = esPago;
         if (!esPago) document.getElementById('aMonto').value = Number(fila.TOTAL_FACTURA).toFixed(2);
 
@@ -654,6 +663,10 @@
             datos.append('idCuentaDestino', document.getElementById('aCuentaDestino').value);
         }
         const archivo = document.getElementById('aComprobante').files[0];
+        if (!esCobro && !archivo) {
+            showAlert('Adjunta el comprobante del pago: sin comprobante no se puede aplicar.', 'error');
+            return;
+        }
         if (archivo) datos.append('comprobante', archivo);
 
         const url = esCobro

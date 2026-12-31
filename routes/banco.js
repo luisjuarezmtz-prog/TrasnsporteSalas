@@ -791,13 +791,27 @@ async function aplicarUnPago(conexion, d) {
 }
 
 // Lo que comparten el pago suelto y el pago mixto.
-function leerDatosDelPago(body) {
+// El comprobante se exige AQUI y no en cada ruta porque esta funcion es
+// la puerta por la que pasan los dos caminos que sacan dinero (el pago
+// suelto y la dispersion en lote). Si manana se agrega un tercero, la
+// regla ya lo cubre sin que nadie se acuerde de copiarla.
+//
+// Se exige solo al pagar. El cobro valida aparte, a proposito: cuando el
+// dinero entra, el respaldo suele llegar despues en el estado de cuenta,
+// y exigirlo ahi frenaria la captura sin que nadie pueda hacer nada.
+//
+// Y se revisa en el servidor, no solo en la pantalla: la validacion del
+// navegador se brinca con cualquier cliente que hable HTTP, y lo que se
+// esta protegiendo es que no quede un egreso registrado sin con que
+// comprobarlo cuando llegue la conciliacion.
+function leerDatosDelPago(body, archivo) {
   const fecha = String(body.fecha || '').trim();
   const referencia = String(body.referencia || '').trim();
 
   if (!body.idCuenta) return { error: 'Elige de qué cuenta sale el pago.' };
   if (!fecha) return { error: 'Captura la fecha del pago.' };
   if (!referencia) return { error: 'Captura la referencia del pago.' };
+  if (!archivo) return { error: 'Adjunta el comprobante del pago: sin comprobante no se puede aplicar.' };
 
   return {
     idCuenta: body.idCuenta,
@@ -830,7 +844,7 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
     limpiar(); return res.status(400).json({ success: false, message: 'Origen no válido.' });
   }
 
-  const base = leerDatosDelPago(req.body);
+  const base = leerDatosDelPago(req.body, req.file);
   if (base.error) { limpiar(); return res.status(400).json({ success: false, message: base.error }); }
 
   const conexion = await dbPromesa.getConnection();
@@ -866,7 +880,7 @@ router.post('/banco/por-pagar/:origen/:id/pagar', subirComprobante, async (req, 
 router.post('/banco/por-pagar/lote', subirComprobante, async (req, res) => {
   const limpiar = () => { if (req.file) borrarArchivo(`uploads/banco/${req.file.filename}`); };
 
-  const base = leerDatosDelPago(req.body);
+  const base = leerDatosDelPago(req.body, req.file);
   if (base.error) { limpiar(); return res.status(400).json({ success: false, message: base.error }); }
 
   let partidas;
